@@ -119,6 +119,8 @@
   outline: 3px solid var(--manyui-focus-ring, Highlight);
 }
 
+.manyui-expander[data-expanded] { cursor: pointer; }
+
 .manyui-muted { opacity: 0.75; }
 .manyui-warning strong { color: var(--manyui-tone-warning); }
 

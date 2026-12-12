@@ -50,13 +50,16 @@ class Component {
   /** Per collection drawn: move its drawn focus without a full redraw. */
   #refocus = new Map();
 
-  constructor(element, { manyui, onIntent, onSize, onError, labels } = {}) {
+  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double" } = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
     this.#element = element;
     this.#engine = manyui.engine();
-    this.#options = { onIntent, onSize, onError };
+    if (activateOn !== "double" && activateOn !== "click") {
+      throw new Error('manyui-web: activateOn is "double" or "click"');
+    }
+    this.#options = { onIntent, onSize, onError, activateOn };
     this.#labels = { ...LABELS, ...labels };
     this.#root = document.createElement("div");
     this.#root.className = "manyui";
@@ -359,8 +362,12 @@ class Component {
         td.className = `manyui-${widget.columns[column].align}`;
         if (tree && column === 0) {
           td.style.paddingInlineStart = `${Math.min(row.depth, 16) * 1.25 + 0.25}em`;
-          const mark = row.expandable ? (row.expanded ? "▾ " : "▸ ") : "  ";
-          td.textContent = mark + cell;
+          const mark = document.createElement("span");
+          mark.className = "manyui-expander";
+          mark.setAttribute("aria-hidden", "true");
+          mark.textContent = row.expandable ? (row.expanded ? "▾ " : "▸ ") : "  ";
+          if (row.expandable) mark.dataset.expanded = String(row.expanded);
+          td.append(mark, cell);
         } else {
           td.textContent = cell;
         }
@@ -386,7 +393,14 @@ class Component {
     const item = (event) => event.target.closest?.("tr[data-item]")?.dataset.item;
     box.addEventListener("click", (event) => {
       const id = item(event);
-      if (id !== undefined) this.#call({ op: "point", widget: widget.id, item: id });
+      if (id === undefined) return;
+      this.#call({ op: "point", widget: widget.id, item: id });
+      // The expander toggles the row it is on, as Left or Right would.
+      const expander = event.target.closest?.(".manyui-expander[data-expanded]");
+      if (expander && this.#focus[widget.id] === id) {
+        const key = expander.dataset.expanded === "true" ? "left" : "right";
+        this.#call({ op: "key", widget: widget.id, key });
+      }
     });
     box.addEventListener("dblclick", (event) => {
       const id = item(event);
@@ -520,13 +534,22 @@ class Component {
 
     // The item under the pointer, in what was drawn.
     const item = (event) => event.target.closest?.("g[data-item]")?.dataset.item;
+    // A click selects; it also activates when the host chose single-click
+    // activation (MUI-034), once the selection is drawn (MUI-029).
+    const single = this.#options.activateOn === "click";
     box.addEventListener("click", (event) => {
       const id = item(event);
-      if (id !== undefined) this.#call({ op: "point", widget: widget.id, item: id });
+      if (id === undefined) return;
+      if (!single) {
+        this.#call({ op: "point", widget: widget.id, item: id });
+      } else if (event.detail <= 1) {
+        // The later clicks of a double click activate nothing more.
+        this.#activate(widget.id, id);
+      }
     });
     box.addEventListener("dblclick", (event) => {
       const id = item(event);
-      if (id !== undefined) this.#activate(widget.id, id);
+      if (id !== undefined && !single) this.#activate(widget.id, id);
     });
     // Ctrl+wheel zooms, only over the tiles (MUI-034, WCAG 1.4.4).
     box.addEventListener(

@@ -24,7 +24,7 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
   - `mount(element, {manyui, onIntent, onSize, onError, labels})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
   - Tiles are drawn in SVG, with tones from `--manyui-tone-*` and the selection outlined and dashed. Their equivalent is an ARIA grid or treegrid; the fallback is the drawing's description and the selection is announced. A selection whose label is not drawn whole is named below the tiles.
   - Keys go through the engine.
-  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn; Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles.
+  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile with `activateOn: "click"`. Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander toggles the row.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
 
 ## Build and test
@@ -33,7 +33,7 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
 cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
 node --test tests/*.test.mjs                          # the module, and the component in headless Chromium (CDP, strict CSP)
-node tests/perf.mjs                                   # timings with 8,000 tiles
+node tests/perf.mjs                                   # timings with 4,000 and 8,000 tiles
 ```
 
 Fetching the pinned crates over SSH needs `CARGO_NET_GIT_FETCH_WITH_CLI=true`.

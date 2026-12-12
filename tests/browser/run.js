@@ -125,6 +125,40 @@ try {
   check("unmount removes everything", host.children.length === 0);
   check("render after unmount is ignored", component.render(doc(5)) === false);
 
+  // Single-click activation, chosen by the host.
+  const clicked = [];
+  const single = mount(host, { manyui, activateOn: "click", onIntent: (event) => clicked.push(event) });
+  single.render(doc(1, "/home/a"));
+  await frames();
+  host.querySelector('g[data-item="/home/b"] rect').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  check("single click selects at once", clicked.at(-1)?.action?.type === "select" && clicked.at(-1).action.item === "/home/b");
+  await frames();
+  check("single click activates once drawn", clicked.at(-1)?.action?.type === "activate" && clicked.at(-1).action.item === "/home/b", JSON.stringify(clicked));
+  const count = clicked.length;
+  host.querySelector('g[data-item="/home/b"] rect').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+  host.querySelector('g[data-item="/home/b"] rect').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await frames();
+  check("a double click activates no more", clicked.length === count, JSON.stringify(clicked.slice(count)));
+  single.unmount();
+
+  // A tree: the expander toggles its row.
+  const toggled = [];
+  const treeView = mount(host, { manyui, onIntent: (event) => toggled.push(event) });
+  treeView.render({
+    version: "manyui-document/1", screen_id: "t", title: "Tree", revision: 1,
+    root: { type: "tree", id: "tree", columns: [{ header: "Name", align: "start" }], rows: [
+      { id: "/", depth: 0, expandable: true, expanded: true, cells: ["/"] },
+      { id: "/etc", depth: 1, expandable: true, expanded: false, cells: ["etc"] },
+    ] },
+  });
+  await frames();
+  check("treegrid", host.querySelector('table[role="treegrid"] tr[aria-level="2"]')?.getAttribute("aria-expanded") === "false");
+  host.querySelector('tr[data-item="/etc"] .manyui-expander').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  check("expander selects then toggles", toggled.map((e) => e.action.type).join() === "select,toggle" && toggled.at(-1).action.item === "/etc", JSON.stringify(toggled));
+  host.querySelector('tr[data-item="/"] td').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  check("a click on the name only selects", toggled.at(-1).action.type === "select" && toggled.length === 3);
+  treeView.unmount();
+
   // StrictMode: mount, unmount, mount again.
   const again = mount(host, { manyui });
   again.unmount();

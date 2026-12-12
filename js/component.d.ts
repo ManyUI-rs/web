@@ -30,6 +30,12 @@ export interface Options {
   /** Why a document was refused: nothing is drawn. */
   onError?: (refusal: Refusal) => void;
   labels?: Partial<Labels>;
+  /**
+   * How a pointer opens a tile: "double" (the default) selects on a click
+   * and activates on a double click; "click" activates on a single click,
+   * once the selection is drawn (MUI-034). Rows always need a double click.
+   */
+  activateOn?: "double" | "click";
 }
 
 export interface Component {

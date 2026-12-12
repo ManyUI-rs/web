@@ -82,6 +82,15 @@ try {
   enter();
   check("no activation before drawn", intents.length === before);
   await frames();
+  // Neither an input method's Enter nor a held one activates.
+  const map2 = host.querySelector('[data-widget="map"]');
+  map2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+  map2.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", bubbles: true }));
+  map2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true }));
+  check("no activation while composing or held", intents.length === before, JSON.stringify(intents.slice(before)));
+  const held = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+  host.querySelector('[data-choice="rescan"]').dispatchEvent(held);
+  check("a held Enter does not click a choice", held.defaultPrevented);
   enter();
   check("activation once drawn", intents.at(-1)?.action?.type === "activate" && intents.at(-1).action.item === "/home/b", JSON.stringify(intents.at(-1)));
 

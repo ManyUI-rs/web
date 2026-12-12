@@ -4,6 +4,7 @@
 
 ### Added
 
+- A key the person did not mean for this screen never activates. Keys of an input method's composition (`isComposing`, `keyCode` 229, "Process") are ignored, and so is a held Enter (`repeat`), which would otherwise go on to activate the next screen. This includes the choice buttons (Installer's review). Assisted-by: AI.
 - `activateOn: "click"`: single-click activation for tiles, chosen by the host (MUI-034), still only once the selection is drawn. A double click activates only once. A click on a tree row's expander selects and toggles the row. Assisted-by: AI.
 - A focus move updates only the selection and the focused rows, with no full redraw: 3 ms of script with 8,000 tiles (`node tests/perf.mjs`). Labels are measured only when a rough bound cannot decide. Assisted-by: AI.
 - The component: `mount` / `render` / `unmount` draws documents in the DOM, with tiles in SVG and their equivalent as an ARIA grid or treegrid. Keys, clicks, double clicks and Ctrl+wheel go through the engine; activation happens only after the selection is painted, and a selection whose label is not drawn is named on screen. It works under a strict CSP, has no dependencies, and has 31 checks in headless Chromium. Assisted-by: AI.

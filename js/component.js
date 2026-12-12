@@ -63,6 +63,20 @@ class Component {
     this.#labels = { ...LABELS, ...labels };
     this.#root = document.createElement("div");
     this.#root.className = "manyui";
+    // A key the person did not mean for this screen never activates: not
+    // an input method's composition, not a held Enter, which would go on
+    // to the next screen (MUI-022). This covers the choice buttons, which
+    // the browser would otherwise click.
+    this.#root.addEventListener(
+      "keydown",
+      (event) => {
+        if (isComposing(event) || (event.repeat && event.key === "Enter")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      },
+      { capture: true },
+    );
     // A tiles area, never shown, to measure the size tiles get, in a
     // wrapper of no height that takes the element's width.
     this.#probe = document.createElement("div");
@@ -590,6 +604,11 @@ function textWidth() {
   if (!context) return (text) => text.length * 7;
   context.font = "12px sans-serif";
   return (text) => context.measureText(text).width;
+}
+
+/** Whether an input method is composing: its keys are not ours. */
+function isComposing(event) {
+  return event.isComposing || event.keyCode === 229 || event.key === "Process";
 }
 
 /** Keys of a tree or table (MUI-022). */

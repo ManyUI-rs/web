@@ -70,7 +70,7 @@ try {
   check("fallback describes the drawing", document.getElementById(map.getAttribute("aria-describedby"))?.textContent.startsWith("Treemap"));
   check("equivalent controlled", map.getAttribute("aria-controls").endsWith("-list"));
   check("selection announced", map.querySelector("[aria-live]").textContent === "a.bin, 4 GiB");
-  check("no tile name line when drawn", !map.querySelector(".manyui-tile-name"));
+  check("no tile name line when drawn", map.querySelector(".manyui-tile-name").hidden);
   const grid = host.querySelector('table[role="grid"]');
   check("table as grid", grid && grid.querySelector("th[aria-sort]")?.getAttribute("aria-sort") === "descending");
 

@@ -47,6 +47,8 @@ class Component {
   #pending = null;
   #lastSize = "";
   #mounted = true;
+  /** Per collection drawn: move its drawn focus without a full redraw. */
+  #refocus = new Map();
 
   constructor(element, { manyui, onIntent, onSize, onError, labels } = {}) {
     if (!manyui) {
@@ -89,6 +91,7 @@ class Component {
     }
     const text = typeof json === "string" ? json : JSON.stringify(json);
     const answer = this.#engine.show(text);
+    this.#refocus.clear();
     if (!answer.ok) {
       this.#document = null;
       this.#focus = {};
@@ -149,13 +152,20 @@ class Component {
     if (!answer.ok) {
       return null;
     }
-    const moved = JSON.stringify(answer.focus) !== JSON.stringify(this.#focus);
+    const before = this.#focus;
     this.#focus = answer.focus;
-    if (answer.event) {
-      this.#options.onIntent?.(answer.event);
+    let moved = false;
+    for (const [widget, item] of Object.entries(answer.focus)) {
+      if (before[widget] !== item) {
+        moved = true;
+        this.#refocus.get(widget)?.(item);
+      }
     }
     if (moved) {
-      this.#draw();
+      this.#painted();
+    }
+    if (answer.event) {
+      this.#options.onIntent?.(answer.event);
     }
     return answer;
   }
@@ -194,7 +204,11 @@ class Component {
     for (const row of this.#root.querySelectorAll(".manyui-focused")) {
       row.scrollIntoView({ block: "nearest" });
     }
-    // Drawn once painted: then activation may act (MUI-029).
+    this.#painted();
+  }
+
+  /** Once the current drawing is painted, activation may act (MUI-029). */
+  #painted() {
     cancelAnimationFrame(this.#frame);
     this.#frame = requestAnimationFrame(() => {
       this.#frame = requestAnimationFrame(() => {
@@ -323,8 +337,10 @@ class Component {
       head.append(th);
     });
     const body = table.createTBody();
+    const drawn = new Map();
     widget.rows.forEach((row, index) => {
       const tr = body.insertRow();
+      drawn.set(row.id, tr);
       tr.id = `${box.id}-row-${index}`;
       tr.dataset.item = row.id;
       tr.setAttribute("aria-rowindex", String(offset + index + 2));
@@ -351,6 +367,22 @@ class Component {
       });
     });
     box.append(table);
+    let current = drawn.get(focused) ?? null;
+    this.#refocus.set(widget.id, (id) => {
+      if (current) {
+        current.classList.remove("manyui-focused");
+        current.setAttribute("aria-selected", "false");
+      }
+      current = drawn.get(id) ?? null;
+      if (current) {
+        current.classList.add("manyui-focused");
+        current.setAttribute("aria-selected", "true");
+        table.setAttribute("aria-activedescendant", current.id);
+        current.scrollIntoView({ block: "nearest" });
+      } else {
+        table.removeAttribute("aria-activedescendant");
+      }
+    });
     const item = (event) => event.target.closest?.("tr[data-item]")?.dataset.item;
     box.addEventListener("click", (event) => {
       const id = item(event);
@@ -394,8 +426,6 @@ class Component {
     const live = document.createElement("p");
     live.className = "manyui-hidden";
     live.setAttribute("aria-live", "polite");
-    const chosen = widget.tiles.find((tile) => tile.id === selected);
-    live.textContent = chosen ? [chosen.label, chosen.detail].filter(Boolean).join(", ") : "";
     box.append(live);
 
     const svg = document.createElementNS(SVG, "svg");
@@ -418,16 +448,24 @@ class Component {
     // Edges rounded, not widths, so shared edges stay shared (MUI-028).
     const edge = (value, size) => Math.round((value * size) / GRID);
     const measure = textWidth();
-    let selectedRect = null;
+    // Measure only when a rough bound cannot decide (labels are 4 to 9
+    // pixels a character in the label font).
+    const fits = (text, room) =>
+      text.length * 4 > room ? false : text.length * 9 <= room ? true : measure(text) <= room;
+    // What was drawn of each tile: its cells, and whether its label is.
+    const drawn = new Map();
     for (const tile of widget.tiles) {
       const x0 = edge(tile.x, width);
       const y0 = edge(tile.y, height);
       const x1 = edge(tile.x + tile.w, width);
       const y1 = edge(tile.y + tile.h, height);
       if (x1 <= x0 || y1 <= y0) {
-        if (tile.id === selected) selectedRect = [x0, y0, Math.max(x1, x0 + 1), Math.max(y1, y0 + 1)];
+        // Undrawn, but a selection is always shown (MUI-029).
+        drawn.set(tile.id, { tile, rect: [x0, y0, Math.max(x1, x0 + 1), Math.max(y1, y0 + 1)], named: false });
         continue;
       }
+      const shown = { tile, rect: [x0, y0, x1, y1], named: false };
+      drawn.set(tile.id, shown);
       const group = node("g", { "data-item": tile.id });
       const tone = toneVar(tile.tone);
       const rect = node("rect", {
@@ -442,26 +480,43 @@ class Component {
       // Labels only where they fit whole (MUI-029).
       const lines = [tile.label, tile.frame ? null : tile.detail].filter(Boolean);
       lines.forEach((line, index) => {
-        if (y1 - y0 < 16 * (index + 1) + 2 || measure(line) > x1 - x0 - 6) return;
+        if (y1 - y0 < 16 * (index + 1) + 2 || !fits(line, x1 - x0 - 6)) return;
         node("text", { x: x0 + 3, y: y0 + 13 + 16 * index, class: "manyui-label" }, group).textContent = line;
+        if (index === 0) shown.named = true;
       });
-      if (tile.id === selected) selectedRect = [x0, y0, x1, y1];
     }
-    if (selectedRect) {
-      // Marked by more than colour: a thick outline and a dashed inner line.
-      const [x0, y0, x1, y1] = selectedRect;
-      node("rect", { x: x0 + 1, y: y0 + 1, width: Math.max(1, x1 - x0 - 2), height: Math.max(1, y1 - y0 - 2), class: "manyui-selected" });
-      node("rect", { x: x0 + 3, y: y0 + 3, width: Math.max(1, x1 - x0 - 6), height: Math.max(1, y1 - y0 - 6), class: "manyui-selected-inner" });
-    }
+    // Marked by more than colour: a thick outline and a dashed inner line.
+    const outer = node("rect", { class: "manyui-selected" });
+    const inner = node("rect", { class: "manyui-selected-inner" });
     box.append(svg);
     // The selection named on the same screen when its label is not drawn
     // in it (MUI-029).
-    if (chosen && !box.querySelector(`g[data-item="${CSS.escape(chosen.id)}"] text`)) {
-      const name = document.createElement("p");
-      name.className = "manyui-tile-name";
-      name.textContent = [chosen.label, chosen.detail].filter(Boolean).join("  ");
-      box.append(name);
-    }
+    const name = document.createElement("p");
+    name.className = "manyui-tile-name";
+    box.append(name);
+    const refocus = (id) => {
+      const chosen = drawn.get(id);
+      const place = (rect, inset) => {
+        if (!chosen) {
+          rect.setAttribute("display", "none");
+          return;
+        }
+        const [x0, y0, x1, y1] = chosen.rect;
+        rect.removeAttribute("display");
+        rect.setAttribute("x", String(x0 + inset));
+        rect.setAttribute("y", String(y0 + inset));
+        rect.setAttribute("width", String(Math.max(1, x1 - x0 - 2 * inset)));
+        rect.setAttribute("height", String(Math.max(1, y1 - y0 - 2 * inset)));
+      };
+      place(outer, 1);
+      place(inner, 3);
+      const tile = chosen?.tile;
+      live.textContent = tile ? [tile.label, tile.detail].filter(Boolean).join(", ") : "";
+      name.textContent = tile && !chosen.named ? [tile.label, tile.detail].filter(Boolean).join("  ") : "";
+      name.hidden = !name.textContent;
+    };
+    refocus(selected);
+    this.#refocus.set(widget.id, refocus);
 
     // The item under the pointer, in what was drawn.
     const item = (event) => event.target.closest?.("g[data-item]")?.dataset.item;

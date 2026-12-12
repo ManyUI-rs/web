@@ -33,6 +33,7 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
 cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
 node --test tests/*.test.mjs                          # the module, and the component in headless Chromium (CDP, strict CSP)
+node tests/perf.mjs                                   # timings with 8,000 tiles
 ```
 
 Fetching the pinned crates over SSH needs `CARGO_NET_GIT_FETCH_WITH_CLI=true`.

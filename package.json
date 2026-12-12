@@ -9,7 +9,12 @@
     ".": {
       "types": "./js/engine.d.ts",
       "default": "./js/engine.js"
-    }
+    },
+    "./component": {
+      "types": "./js/component.d.ts",
+      "default": "./js/component.js"
+    },
+    "./manyui-web.css": "./js/manyui-web.css"
   },
   "scripts": {
     "build": "cargo build --release --target wasm32-unknown-unknown",

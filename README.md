@@ -1,6 +1,6 @@
 # ManyUI-rs Web adapter
 
-Status: **engine only**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller) and its JavaScript loader work; nothing is drawn yet.
+Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Pinch gestures and a canvas renderer for very large treemaps are not done yet.
 
 The intended adapter draws ManyUI documents graphically in a web page, as an embeddable component sized by its container. Its first use is the ClusterConsole console's treemaps (`Tiles` with an accessible `Tree` or `Table` equivalent), which would replace ClusterConsole's own drawing code once the adapter can.
 
@@ -20,12 +20,19 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
   - `init(url | Response | bytes | Module)` loads the module from where the host serves it; nothing is fetched implicitly.
   - `engine()` gives one engine per component, with `show`, `call` and `drop`.
 
+- `js/component.js`, `js/component.d.ts` and `js/manyui-web.css`: the component.
+  - `mount(element, {manyui, onIntent, onSize, onError, labels})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
+  - Tiles are drawn in SVG, with tones from `--manyui-tone-*` and the selection outlined and dashed. Their equivalent is an ARIA grid or treegrid; the fallback is the drawing's description and the selection is announced. A selection whose label is not drawn whole is named below the tiles.
+  - Keys go through the engine.
+  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn; Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles.
+  - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
+
 ## Build and test
 
 ```sh
 cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
-node --test tests/*.test.mjs                          # the module through js/engine.js
+node --test tests/*.test.mjs                          # the module, and the component in headless Chromium (CDP, strict CSP)
 ```
 
 Fetching the pinned crates over SSH needs `CARGO_NET_GIT_FETCH_WITH_CLI=true`.

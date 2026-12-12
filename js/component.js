@@ -1,0 +1,550 @@
+// The ManyUI `web` component: draws a validated document in an element and
+// turns keys and pointers into `manyui-intent/1` events through the engine
+// (MUI-033, MUI-034). It executes nothing, opens no connection and keeps
+// nothing (MUI-032). Styles are in `manyui-web.css`; tones come from the
+// CSS custom properties `--manyui-tone-*` (MUI-030).
+
+const SVG = "http://www.w3.org/2000/svg";
+const GRID = 10000;
+
+/** Default English labels; the host may replace any of them. */
+export const LABELS = {
+  warning: "Warning:",
+  unknown: "Unknown",
+  notProvided: "Not provided",
+  check: { passed: "Passed", failed: "Failed", skipped: "Skipped", pending: "Pending" },
+  step: { started: "[ ]", done: "[x]", failed: "[!]" },
+  equivalent: "Listed in",
+};
+
+let uid = 0;
+
+/**
+ * Mount a component in `element`. `manyui` is the loaded module (`init`).
+ * `onIntent(event)` receives every `manyui-intent/1` event; `onSize(size)`
+ * the size of the element and of a tiles area, in CSS pixels, with the
+ * device pixel ratio, when mounted and on every resize; `onError(refusal)`
+ * why a document was refused (a code and IDs, no text).
+ */
+export function mount(element, options) {
+  return new Component(element, options);
+}
+
+class Component {
+  #element;
+  #engine;
+  #options;
+  #labels;
+  #root;
+  #probe;
+  #observer;
+  #id = `manyui-${++uid}`;
+  /** The document drawn, parsed, and the focus drawn with it. */
+  #document = null;
+  #focus = {};
+  #frame = 0;
+  /** An activation waiting for its target to be drawn (MUI-029). */
+  #pending = null;
+  #lastSize = "";
+  #mounted = true;
+
+  constructor(element, { manyui, onIntent, onSize, onError, labels } = {}) {
+    if (!manyui) {
+      throw new Error("manyui-web: mount needs the module returned by init");
+    }
+    this.#element = element;
+    this.#engine = manyui.engine();
+    this.#options = { onIntent, onSize, onError };
+    this.#labels = { ...LABELS, ...labels };
+    this.#root = document.createElement("div");
+    this.#root.className = "manyui";
+    // A tiles area, never shown, to measure the size tiles get, in a
+    // wrapper of no height that takes the element's width.
+    this.#probe = document.createElement("div");
+    this.#probe.className = "manyui-probe";
+    this.#probe.setAttribute("aria-hidden", "true");
+    const area = document.createElement("div");
+    area.className = "manyui-tiles";
+    this.#probe.append(area);
+    element.append(this.#root, this.#probe);
+    this.#observer = new ResizeObserver(() => this.#resized());
+    this.#observer.observe(element);
+    this.#observer.observe(area);
+    this.#resized();
+  }
+
+  /** The size a tiles widget gets, in CSS pixels. */
+  tilesSize() {
+    const box = this.#probe.firstChild.getBoundingClientRect();
+    return { width: Math.round(box.width), height: Math.round(box.height) };
+  }
+
+  /**
+   * Draw a `manyui-document/1` document (a string or an object), for
+   * instance each new revision. A refused document leaves nothing drawn.
+   */
+  render(json) {
+    if (!this.#mounted) {
+      return false;
+    }
+    const text = typeof json === "string" ? json : JSON.stringify(json);
+    const answer = this.#engine.show(text);
+    if (!answer.ok) {
+      this.#document = null;
+      this.#focus = {};
+      this.#pending = null;
+      this.#root.replaceChildren();
+      this.#options.onError?.(answer.error);
+      return false;
+    }
+    this.#document = JSON.parse(text);
+    this.#focus = answer.focus;
+    this.#pending = null;
+    this.#draw();
+    return true;
+  }
+
+  /** Remove everything this component added; idempotent. */
+  unmount() {
+    if (!this.#mounted) {
+      return;
+    }
+    this.#mounted = false;
+    cancelAnimationFrame(this.#frame);
+    this.#observer.disconnect();
+    this.#root.remove();
+    this.#probe.remove();
+    this.#engine.drop();
+    this.#document = null;
+  }
+
+  #resized() {
+    if (!this.#mounted) {
+      return;
+    }
+    const box = this.#element.getBoundingClientRect();
+    const size = {
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+      devicePixelRatio: globalThis.devicePixelRatio ?? 1,
+      tiles: this.tilesSize(),
+    };
+    const key = JSON.stringify(size);
+    if (key !== this.#lastSize) {
+      this.#lastSize = key;
+      this.#options.onSize?.(size);
+      // Until the host answers, the current document is drawn scaled.
+      if (this.#document) {
+        this.#draw();
+      }
+    }
+  }
+
+  /** Send a request; emit its event; redraw when focus moved. */
+  #call(request) {
+    if (!this.#document) {
+      return null;
+    }
+    const answer = this.#engine.call(request);
+    if (!answer.ok) {
+      return null;
+    }
+    const moved = JSON.stringify(answer.focus) !== JSON.stringify(this.#focus);
+    this.#focus = answer.focus;
+    if (answer.event) {
+      this.#options.onIntent?.(answer.event);
+    }
+    if (moved) {
+      this.#draw();
+    }
+    return answer;
+  }
+
+  /** Activate `item` of `widget` once it is drawn focused (MUI-029). */
+  #activate(widget, item) {
+    this.#call({ op: "point", widget, item });
+    if (this.#frame) {
+      this.#pending = { widget, item };
+    } else {
+      this.#call({ op: "key", widget, key: "activate" });
+    }
+  }
+
+  #draw() {
+    const doc = this.#document;
+    // Keep keyboard focus on the same widget across redraws.
+    const active = this.#root.contains(document.activeElement)
+      ? document.activeElement.dataset.widget
+      : null;
+    const body = document.createElement("div");
+    body.className = "manyui-body";
+    body.append(this.#widget(doc.root));
+    const footer = document.createElement("div");
+    footer.className = "manyui-footer";
+    for (const widget of doc.footer ?? []) {
+      footer.append(this.#widget(widget));
+    }
+    const title = document.createElement("h2");
+    title.className = "manyui-title";
+    title.textContent = doc.title;
+    this.#root.replaceChildren(title, body, footer);
+    if (active) {
+      this.#root.querySelector(`[data-widget="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
+    }
+    for (const row of this.#root.querySelectorAll(".manyui-focused")) {
+      row.scrollIntoView({ block: "nearest" });
+    }
+    // Drawn once painted: then activation may act (MUI-029).
+    cancelAnimationFrame(this.#frame);
+    this.#frame = requestAnimationFrame(() => {
+      this.#frame = requestAnimationFrame(() => {
+        this.#frame = 0;
+        if (!this.#mounted || !this.#document) {
+          return;
+        }
+        this.#engine.call({ op: "shown" });
+        const pending = this.#pending;
+        this.#pending = null;
+        if (pending && this.#focus[pending.widget] === pending.item) {
+          this.#call({ op: "key", widget: pending.widget, key: "activate" });
+        }
+      });
+    });
+  }
+
+  #widget(widget) {
+    const labels = this.#labels;
+    const el = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    switch (widget.type) {
+      case "group": {
+        const section = el("section", "manyui-group");
+        if (widget.label) {
+          const heading = el("h3", null, widget.label);
+          heading.id = `${this.#id}-${widget.id}-label`;
+          section.setAttribute("aria-labelledby", heading.id);
+          section.append(heading);
+        }
+        for (const child of widget.children) {
+          section.append(this.#widget(child));
+        }
+        return section;
+      }
+      case "text":
+        return el("p", "manyui-text", widget.text);
+      case "muted":
+        return el("p", "manyui-muted", widget.text);
+      case "warning": {
+        const p = el("p", "manyui-warning");
+        p.append(el("strong", null, labels.warning), ` ${widget.text}`);
+        return p;
+      }
+      case "field": {
+        const dl = el("dl", "manyui-field");
+        const value =
+          typeof widget.value === "object"
+            ? widget.value.known
+            : widget.value === "unknown"
+              ? labels.unknown
+              : labels.notProvided;
+        dl.append(el("dt", null, widget.label), el("dd", null, value));
+        return dl;
+      }
+      case "check":
+        return el("p", `manyui-check manyui-${widget.state}`, `${widget.label}: ${labels.check[widget.state]}`);
+      case "step":
+        return el("p", `manyui-step manyui-${widget.state}`, `${labels.step[widget.state]} ${widget.label}`);
+      case "elapsed": {
+        const s = widget.seconds;
+        const time = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+        const p = el("p", `manyui-elapsed${widget.running ? " manyui-running" : ""}`, `${widget.label} ${time}`);
+        return p;
+      }
+      case "progress": {
+        const p = el("p", "manyui-progress");
+        const bar = el("progress");
+        bar.max = widget.total ?? 1;
+        if (widget.total !== undefined) bar.value = widget.done;
+        bar.setAttribute("aria-label", widget.label);
+        const amount = widget.total !== undefined ? `${widget.done} / ${widget.total}` : `${widget.done}`;
+        p.append(`${widget.label} `, bar, ` ${amount}${widget.unit ? ` ${widget.unit}` : ""}`);
+        return p;
+      }
+      case "choice": {
+        const button = el("button", "manyui-choice", widget.label);
+        button.type = "button";
+        button.disabled = !widget.enabled;
+        button.dataset.choice = widget.id;
+        button.addEventListener("click", () => this.#call({ op: "choose", choice: widget.id }));
+        return button;
+      }
+      case "tree":
+      case "table":
+        return this.#list(widget);
+      case "tiles":
+        return this.#tiles(widget);
+      default:
+        // The engine refused anything else already.
+        throw new Error("manyui-web: unexpected widget");
+    }
+  }
+
+  #list(widget) {
+    const tree = widget.type === "tree";
+    const focused = this.#focus[widget.id];
+    const box = document.createElement("div");
+    box.className = `manyui-list manyui-${widget.type}`;
+    box.tabIndex = 0;
+    box.dataset.widget = widget.id;
+    box.id = `${this.#id}-${widget.id}`;
+    const table = document.createElement("table");
+    table.setAttribute("role", tree ? "treegrid" : "grid");
+    const offset = widget.window?.offset ?? 0;
+    const total = widget.window?.total ?? widget.rows.length;
+    table.setAttribute("aria-rowcount", String(total + 1));
+    if (widget.ancestors?.length) {
+      const caption = document.createElement("caption");
+      caption.textContent = widget.ancestors.join(" / ");
+      table.append(caption);
+    }
+    const head = table.createTHead().insertRow();
+    head.setAttribute("aria-rowindex", "1");
+    widget.columns.forEach((column, index) => {
+      const th = document.createElement("th");
+      th.textContent = column.header;
+      th.className = `manyui-${column.align}`;
+      if (widget.sort?.column === index) {
+        th.setAttribute("aria-sort", widget.sort.direction);
+      }
+      head.append(th);
+    });
+    const body = table.createTBody();
+    widget.rows.forEach((row, index) => {
+      const tr = body.insertRow();
+      tr.id = `${box.id}-row-${index}`;
+      tr.dataset.item = row.id;
+      tr.setAttribute("aria-rowindex", String(offset + index + 2));
+      if (tree) {
+        tr.setAttribute("aria-level", String(row.depth + 1));
+        if (row.expandable) tr.setAttribute("aria-expanded", String(row.expanded));
+      }
+      const selected = row.id === focused;
+      tr.setAttribute("aria-selected", String(selected));
+      if (selected) {
+        tr.classList.add("manyui-focused");
+        table.setAttribute("aria-activedescendant", tr.id);
+      }
+      row.cells.forEach((cell, column) => {
+        const td = tr.insertCell();
+        td.className = `manyui-${widget.columns[column].align}`;
+        if (tree && column === 0) {
+          td.style.paddingInlineStart = `${Math.min(row.depth, 16) * 1.25 + 0.25}em`;
+          const mark = row.expandable ? (row.expanded ? "▾ " : "▸ ") : "  ";
+          td.textContent = mark + cell;
+        } else {
+          td.textContent = cell;
+        }
+      });
+    });
+    box.append(table);
+    const item = (event) => event.target.closest?.("tr[data-item]")?.dataset.item;
+    box.addEventListener("click", (event) => {
+      const id = item(event);
+      if (id !== undefined) this.#call({ op: "point", widget: widget.id, item: id });
+    });
+    box.addEventListener("dblclick", (event) => {
+      const id = item(event);
+      if (id !== undefined) this.#activate(widget.id, id);
+    });
+    box.addEventListener("keydown", (event) => {
+      const key = listKey(event);
+      if (!key) return;
+      event.preventDefault();
+      const row = box.querySelector("tbody tr");
+      const page = row ? Math.max(1, Math.floor(box.clientHeight / row.offsetHeight) - 1) : 1;
+      this.#call({ op: "key", widget: widget.id, key, page });
+    });
+    return box;
+  }
+
+  #tiles(widget) {
+    const { width, height } = this.tilesSize();
+    const selected = this.#focus[widget.id];
+    const box = document.createElement("div");
+    box.className = "manyui-tiles";
+    box.tabIndex = 0;
+    box.dataset.widget = widget.id;
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-roledescription", "treemap");
+    box.setAttribute("aria-controls", `${this.#id}-${widget.equivalent}`);
+    // The fallback is the drawing's description (MUI-034); the selection's
+    // label is announced, never the drawing alone (MUI-029).
+    if (widget.fallback) {
+      const description = document.createElement("p");
+      description.className = "manyui-hidden";
+      description.id = `${this.#id}-${widget.id}-description`;
+      description.textContent = widget.fallback;
+      box.setAttribute("aria-describedby", description.id);
+      box.append(description);
+    }
+    const live = document.createElement("p");
+    live.className = "manyui-hidden";
+    live.setAttribute("aria-live", "polite");
+    const chosen = widget.tiles.find((tile) => tile.id === selected);
+    live.textContent = chosen ? [chosen.label, chosen.detail].filter(Boolean).join(", ") : "";
+    box.append(live);
+
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("aria-hidden", "true");
+    const node = (tag, attributes, parent = svg) => {
+      const child = document.createElementNS(SVG, tag);
+      for (const [name, value] of Object.entries(attributes)) child.setAttribute(name, String(value));
+      parent.append(child);
+      return child;
+    };
+    const cushion = `${this.#id}-${widget.id}-cushion`;
+    if (widget.shading === "cushion") {
+      // From geometry alone: the same light from the top left on each tile.
+      const gradient = node("radialGradient", { id: cushion, cx: "35%", cy: "30%", r: "80%" }, node("defs", {}));
+      node("stop", { offset: "0", "stop-color": "#fff", "stop-opacity": "0.35" }, gradient);
+      node("stop", { offset: "1", "stop-color": "#000", "stop-opacity": "0.3" }, gradient);
+    }
+    // Edges rounded, not widths, so shared edges stay shared (MUI-028).
+    const edge = (value, size) => Math.round((value * size) / GRID);
+    const measure = textWidth();
+    let selectedRect = null;
+    for (const tile of widget.tiles) {
+      const x0 = edge(tile.x, width);
+      const y0 = edge(tile.y, height);
+      const x1 = edge(tile.x + tile.w, width);
+      const y1 = edge(tile.y + tile.h, height);
+      if (x1 <= x0 || y1 <= y0) {
+        if (tile.id === selected) selectedRect = [x0, y0, Math.max(x1, x0 + 1), Math.max(y1, y0 + 1)];
+        continue;
+      }
+      const group = node("g", { "data-item": tile.id });
+      const tone = toneVar(tile.tone);
+      const rect = node("rect", {
+        x: x0, y: y0, width: x1 - x0, height: y1 - y0,
+        class: tile.frame ? "manyui-frame" : "manyui-file",
+      }, group);
+      // Through the CSSOM, which a strict style-src allows (MUI-036).
+      rect.style.setProperty(tile.frame ? "stroke" : "fill", tone);
+      if (widget.shading === "cushion" && !tile.frame) {
+        node("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: `url(#${cushion})`, "pointer-events": "none" }, group);
+      }
+      // Labels only where they fit whole (MUI-029).
+      const lines = [tile.label, tile.frame ? null : tile.detail].filter(Boolean);
+      lines.forEach((line, index) => {
+        if (y1 - y0 < 16 * (index + 1) + 2 || measure(line) > x1 - x0 - 6) return;
+        node("text", { x: x0 + 3, y: y0 + 13 + 16 * index, class: "manyui-label" }, group).textContent = line;
+      });
+      if (tile.id === selected) selectedRect = [x0, y0, x1, y1];
+    }
+    if (selectedRect) {
+      // Marked by more than colour: a thick outline and a dashed inner line.
+      const [x0, y0, x1, y1] = selectedRect;
+      node("rect", { x: x0 + 1, y: y0 + 1, width: Math.max(1, x1 - x0 - 2), height: Math.max(1, y1 - y0 - 2), class: "manyui-selected" });
+      node("rect", { x: x0 + 3, y: y0 + 3, width: Math.max(1, x1 - x0 - 6), height: Math.max(1, y1 - y0 - 6), class: "manyui-selected-inner" });
+    }
+    box.append(svg);
+    // The selection named on the same screen when its label is not drawn
+    // in it (MUI-029).
+    if (chosen && !box.querySelector(`g[data-item="${CSS.escape(chosen.id)}"] text`)) {
+      const name = document.createElement("p");
+      name.className = "manyui-tile-name";
+      name.textContent = [chosen.label, chosen.detail].filter(Boolean).join("  ");
+      box.append(name);
+    }
+
+    // The item under the pointer, in what was drawn.
+    const item = (event) => event.target.closest?.("g[data-item]")?.dataset.item;
+    box.addEventListener("click", (event) => {
+      const id = item(event);
+      if (id !== undefined) this.#call({ op: "point", widget: widget.id, item: id });
+    });
+    box.addEventListener("dblclick", (event) => {
+      const id = item(event);
+      if (id !== undefined) this.#activate(widget.id, id);
+    });
+    // Ctrl+wheel zooms, only over the tiles (MUI-034, WCAG 1.4.4).
+    box.addEventListener(
+      "wheel",
+      (event) => {
+        if (!event.ctrlKey) return;
+        event.preventDefault();
+        const id = item(event);
+        if (event.deltaY < 0 && id !== undefined) {
+          this.#activate(widget.id, id);
+        } else if (event.deltaY > 0) {
+          this.#call({ op: "key", widget: widget.id, key: "back" });
+        }
+      },
+      { passive: false },
+    );
+    box.addEventListener("keydown", (event) => {
+      const key = tileKey(event);
+      if (!key) return;
+      event.preventDefault();
+      this.#call({ op: "key", widget: widget.id, key });
+    });
+    return box;
+  }
+}
+
+/** The CSS colour of a tone (MUI-030). */
+function toneVar(tone) {
+  if (typeof tone === "object") {
+    return `var(--manyui-tone-category-${tone.category})`;
+  }
+  return `var(--manyui-tone-${tone})`;
+}
+
+/** Text width in the label font, measured on a canvas. */
+function textWidth() {
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) return (text) => text.length * 7;
+  context.font = "12px sans-serif";
+  return (text) => context.measureText(text).width;
+}
+
+/** Keys of a tree or table (MUI-022). */
+function listKey(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return null;
+  switch (event.key) {
+    case "ArrowUp": return "up";
+    case "ArrowDown": return "down";
+    case "ArrowLeft": return "left";
+    case "ArrowRight": return "right";
+    case "PageUp": return "page_up";
+    case "PageDown": return "page_down";
+    case "Home": return "home";
+    case "End": return "end";
+    case "Enter": return "activate";
+    case "s": return "sort_next";
+    case "S": return "sort_reverse";
+    default: return null;
+  }
+}
+
+/** Keys of tiles (MUI-022, MUI-029); back is Escape, Backspace or Alt+Left. */
+function tileKey(event) {
+  if (event.altKey && event.key === "ArrowLeft") return "back";
+  if (event.altKey || event.ctrlKey || event.metaKey) return null;
+  switch (event.key) {
+    case "ArrowUp": return "up";
+    case "ArrowDown": return "down";
+    case "ArrowLeft": return "left";
+    case "ArrowRight": return "right";
+    case "Enter": return "activate";
+    case "Escape":
+    case "Backspace": return "back";
+    default: return null;
+  }
+}

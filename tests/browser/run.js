@@ -1,0 +1,137 @@
+// Runs in the page; writes `{passed, failed: [...]}` into #result.
+import { init } from "/js/engine.js";
+import { mount } from "/js/component.js";
+
+const results = { passed: [], failed: [] };
+const frames = (n = 3) =>
+  new Promise((resolve) => {
+    const step = () => (n-- <= 0 ? resolve() : requestAnimationFrame(step));
+    step();
+  });
+function check(name, condition, detail = "") {
+  (condition ? results.passed : results.failed).push(condition ? name : `${name} ${detail}`);
+}
+
+const doc = (revision, selected, extra = []) => ({
+  version: "manyui-document/1",
+  screen_id: "usage",
+  title: "Disk usage",
+  revision,
+  root: {
+    type: "group", id: "g", label: "Home",
+    children: [
+      {
+        type: "tiles", id: "map", equivalent: "list", selected, shading: "cushion",
+        fallback: "Treemap; the same entries are listed below",
+        tiles: [
+          { id: "/home", x: 0, y: 0, w: 10000, h: 10000, tone: "neutral", depth: 0, frame: true, label: "home" },
+          { id: "/home/a", x: 0, y: 1000, w: 5000, h: 9000, tone: { category: 0 }, depth: 1, frame: false, label: "a.bin", detail: "4 GiB" },
+          { id: "/home/b", x: 5000, y: 1000, w: 4999, h: 9000, tone: { category: 11 }, depth: 1, frame: false, label: "b.iso" },
+          { id: "/home/c", x: 9999, y: 1000, w: 1, h: 9000, tone: { category: 3 }, depth: 1, frame: false, label: "a-very-long-name.tar.gz", detail: "1 KiB" },
+        ],
+      },
+      {
+        type: "table", id: "list",
+        columns: [{ header: "Name", align: "start" }, { header: "Size", align: "end" }],
+        sort: { column: 1, direction: "descending" },
+        rows: [["/home/a", "4 GiB"], ["/home/b", "2 GiB"], ["/home/c", "1 KiB"]].map(([id, size]) => ({ id, cells: [id, size] })),
+      },
+      ...extra,
+    ],
+  },
+});
+
+try {
+  const manyui = await init("/target/wasm32-unknown-unknown/release/manyui_web.wasm");
+  const host = document.getElementById("host");
+  const intents = [];
+  const sizes = [];
+  const errors = [];
+  const component = mount(host, {
+    manyui,
+    onIntent: (event) => intents.push(event),
+    onSize: (size) => sizes.push(size),
+    onError: (error) => errors.push(error),
+  });
+  check("size reported on mount", sizes.length >= 1 && sizes[0].tiles.width === 600 && sizes[0].tiles.height === 300, JSON.stringify(sizes));
+  check("tilesSize", component.tilesSize().height === 300);
+
+  check("render", component.render(doc(1, "/home/a", [{ type: "choice", id: "rescan", label: "Rescan", enabled: true }])));
+  await frames();
+  const map = host.querySelector('[data-widget="map"]');
+  // The 1-unit tile rounds to no pixel: left undrawn, listed in the table.
+  check("tiles drawn", host.querySelectorAll("g[data-item]").length === 3, host.querySelectorAll("g[data-item]").length);
+  check("an empty tile is not drawn", !host.querySelector('g[data-item="/home/c"]'));
+  check("probe follows the element", component.tilesSize().width === 600, JSON.stringify(component.tilesSize()));
+  check("tone from CSS", getComputedStyle(host.querySelector('g[data-item="/home/b"] rect')).fill === "rgb(212, 166, 200)",
+    getComputedStyle(host.querySelector('g[data-item="/home/b"] rect')).fill);
+  check("label drawn where it fits", host.querySelector('g[data-item="/home/a"] text')?.textContent === "a.bin");
+  check("selection outlined", host.querySelectorAll(".manyui-selected, .manyui-selected-inner").length === 2);
+  check("fallback describes the drawing", document.getElementById(map.getAttribute("aria-describedby"))?.textContent.startsWith("Treemap"));
+  check("equivalent controlled", map.getAttribute("aria-controls").endsWith("-list"));
+  check("selection announced", map.querySelector("[aria-live]").textContent === "a.bin, 4 GiB");
+  check("no tile name line when drawn", !map.querySelector(".manyui-tile-name"));
+  const grid = host.querySelector('table[role="grid"]');
+  check("table as grid", grid && grid.querySelector("th[aria-sort]")?.getAttribute("aria-sort") === "descending");
+
+  // A click selects; Enter before the draw does nothing; after, activates.
+  host.querySelector('g[data-item="/home/b"] rect').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  check("click selects", intents.at(-1)?.action?.type === "select" && intents.at(-1).action.item === "/home/b", JSON.stringify(intents));
+  const enter = () => host.querySelector('[data-widget="map"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  const before = intents.length;
+  enter();
+  check("no activation before drawn", intents.length === before);
+  await frames();
+  enter();
+  check("activation once drawn", intents.at(-1)?.action?.type === "activate" && intents.at(-1).action.item === "/home/b", JSON.stringify(intents.at(-1)));
+
+  // A double click on another tile: select, then activate after the draw.
+  const target = host.querySelector('g[data-item="/home/a"] rect');
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await frames();
+  check("double click activates after the draw", intents.at(-1)?.action?.type === "activate" && intents.at(-1).action.item === "/home/a", JSON.stringify(intents.slice(-3)));
+
+  // A tiny tile selected: named on the same screen.
+  host.querySelector('[data-widget="map"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  host.querySelector('[data-widget="map"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  await frames();
+  check("arrows reach the tiny tile", intents.at(-1)?.action?.item === "/home/c", JSON.stringify(intents.at(-1)));
+  check("tiny selection named", host.querySelector(".manyui-tile-name")?.textContent === "a-very-long-name.tar.gz  1 KiB");
+
+  // Ctrl+wheel over the tiles goes back, and is taken from the page.
+  const wheel = new WheelEvent("wheel", { deltaY: 100, ctrlKey: true, bubbles: true, cancelable: true });
+  host.querySelector('[data-widget="map"]').dispatchEvent(wheel);
+  check("ctrl+wheel down is back", intents.at(-1)?.action?.type === "back" && wheel.defaultPrevented);
+  const plain = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+  host.querySelector('[data-widget="map"]').dispatchEvent(plain);
+  check("plain wheel left to the page", !plain.defaultPrevented);
+
+  // Table keys and a choice.
+  const list = host.querySelector('[data-widget="list"]');
+  list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  check("table key", intents.at(-1)?.widget === "list" && intents.at(-1).action.item === "/home/c");
+  host.querySelector('[data-choice="rescan"]').click();
+  check("choice", intents.at(-1)?.type === "choice" && intents.at(-1).choice === "rescan");
+
+  // A new revision keeps drawing; a refused one leaves nothing.
+  check("next revision", component.render(doc(2, "/home/b")));
+  check("refused", !component.render(doc(3, "/nowhere")) && errors.at(-1)?.code === "collection.selection" && errors.at(-1).widget === "map");
+  check("nothing drawn after a refusal", host.querySelector(".manyui").children.length === 0);
+  check("slot refused", !component.render({ ...doc(4), root: { type: "slot", id: "key" } }) && errors.at(-1).code === "on-screen-only");
+
+  component.unmount();
+  component.unmount();
+  check("unmount removes everything", host.children.length === 0);
+  check("render after unmount is ignored", component.render(doc(5)) === false);
+
+  // StrictMode: mount, unmount, mount again.
+  const again = mount(host, { manyui });
+  again.unmount();
+  const third = mount(host, { manyui });
+  check("remount", third.render(doc(1)));
+  third.unmount();
+} catch (error) {
+  results.failed.push(`exception ${error?.stack ?? error}`);
+}
+document.getElementById("result").textContent = JSON.stringify(results);

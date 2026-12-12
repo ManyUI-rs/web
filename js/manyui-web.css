@@ -1,0 +1,132 @@
+/* The ManyUI `web` component. Hosts set the tones and may override any
+   rule; colour is never the only cue (MUI-030). Defaults are the Tableau 10
+   palette plus two, on a white page. */
+.manyui {
+  --manyui-tone-category-0: #4e79a7;
+  --manyui-tone-category-1: #59a14f;
+  --manyui-tone-category-2: #76b7b2;
+  --manyui-tone-category-3: #b07aa1;
+  --manyui-tone-category-4: #edc948;
+  --manyui-tone-category-5: #9c755f;
+  --manyui-tone-category-6: #f28e2b;
+  --manyui-tone-category-7: #ff9da7;
+  --manyui-tone-category-8: #bab0ac;
+  --manyui-tone-category-9: #8cd17d;
+  --manyui-tone-category-10: #a0cbe8;
+  --manyui-tone-category-11: #d4a6c8;
+  --manyui-tone-neutral: #79706e;
+  --manyui-tone-warning: #e15759;
+  font: inherit;
+  color: inherit;
+}
+
+.manyui-tiles {
+  position: relative;
+  width: 100%;
+  height: var(--manyui-tiles-height, 24rem);
+  touch-action: manipulation;
+  overflow: hidden;
+}
+
+.manyui-probe {
+  position: relative;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.manyui-probe > .manyui-tiles {
+  position: absolute;
+  inset-inline-start: 0;
+}
+
+.manyui-tiles svg {
+  display: block;
+}
+
+.manyui-file {
+  stroke: var(--manyui-tile-separator, #fff);
+  stroke-width: 1;
+}
+
+.manyui-frame {
+  fill: var(--manyui-frame-fill, #f4f4f4);
+  stroke-width: 1;
+}
+
+.manyui-label {
+  font: 12px sans-serif;
+  fill: var(--manyui-tile-text, #000);
+  stroke: var(--manyui-tile-halo, rgb(255 255 255 / 0.7));
+  stroke-width: 3px;
+  paint-order: stroke;
+  pointer-events: none;
+}
+
+.manyui-selected {
+  fill: none;
+  stroke: var(--manyui-selection, #000);
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+.manyui-selected-inner {
+  fill: none;
+  stroke: var(--manyui-selection-inner, #fff);
+  stroke-width: 1;
+  stroke-dasharray: 4 2;
+  pointer-events: none;
+}
+
+.manyui-tile-name {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0.25em 0.5em;
+  background: var(--manyui-name-background, rgb(255 255 255 / 0.9));
+  overflow-wrap: anywhere;
+}
+
+.manyui-list {
+  max-height: var(--manyui-list-height, 24rem);
+  overflow: auto;
+}
+
+.manyui-list table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.manyui-list th,
+.manyui-list td {
+  padding: 0.1em 0.5em;
+  white-space: pre;
+}
+
+.manyui-start { text-align: start; }
+.manyui-end { text-align: end; font-variant-numeric: tabular-nums; }
+
+.manyui-focused {
+  outline: 2px solid var(--manyui-selection, #000);
+  outline-offset: -2px;
+  font-weight: bold;
+}
+
+.manyui-list:focus-visible,
+.manyui-tiles:focus-visible {
+  outline: 3px solid var(--manyui-focus-ring, Highlight);
+}
+
+.manyui-muted { opacity: 0.75; }
+.manyui-warning strong { color: var(--manyui-tone-warning); }
+
+.manyui-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

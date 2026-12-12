@@ -1,0 +1,74 @@
+// Run after `cargo build --release --target wasm32-unknown-unknown`:
+// node --test tests/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { init } from "../js/engine.js";
+
+const wasm = new URL(
+  "../target/wasm32-unknown-unknown/release/manyui_web.wasm",
+  import.meta.url,
+);
+
+const document = (revision, selected) => ({
+  version: "manyui-document/1",
+  screen_id: "usage",
+  title: "Disk usage — é",
+  revision,
+  root: {
+    type: "group", id: "g", label: "",
+    children: [
+      {
+        type: "tiles", id: "map", equivalent: "tree", selected,
+        tiles: [
+          { id: "/home", x: 0, y: 0, w: 10000, h: 10000, tone: "neutral", depth: 0, frame: true, label: "home" },
+          { id: "/home/a", x: 0, y: 1000, w: 5000, h: 9000, tone: { category: 0 }, depth: 1, frame: false, label: "a" },
+          { id: "/home/b", x: 5000, y: 1000, w: 5000, h: 9000, tone: { category: 1 }, depth: 1, frame: false, label: "b" },
+        ],
+      },
+      {
+        type: "table", id: "tree",
+        columns: [{ header: "Name", align: "start" }],
+        rows: ["/home", "/home/a", "/home/b"].map((id) => ({ id, cells: [id] })),
+      },
+    ],
+  },
+});
+
+test("the module needs no import and drives an engine", async () => {
+  const manyui = await init(await readFile(wasm));
+  const engine = manyui.engine();
+  let answer = engine.show(document(1, "/home/a"));
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(answer.focus.map, "/home/a");
+  answer = engine.call({ op: "key", widget: "map", key: "right" });
+  assert.deepEqual(answer.event.action, { type: "select", item: "/home/b" });
+  assert.equal(engine.call({ op: "key", widget: "map", key: "activate" }).event, null);
+  engine.call({ op: "shown" });
+  answer = engine.call({ op: "key", widget: "map", key: "activate" });
+  assert.deepEqual(answer.event.action, { type: "activate", item: "/home/b" });
+  assert.equal(answer.event.revision, 1);
+  engine.drop();
+  engine.drop();
+  assert.throws(() => engine.show(document(1)));
+});
+
+test("refusals carry codes, never text, and engines are separate", async () => {
+  const manyui = await init(await readFile(wasm));
+  const one = manyui.engine();
+  const two = manyui.engine();
+  one.show(document(1));
+  const answer = two.show('{"version":"manyui-document/1","title":"secret');
+  assert.equal(answer.ok, false);
+  assert.equal(answer.error.code, "json.syntax");
+  assert.ok(!JSON.stringify(answer).includes("secret"));
+  assert.equal(one.call({ op: "key", widget: "map", key: "down" }).ok, true);
+  // A large document crosses memory growth intact.
+  const big = document(2);
+  big.root.children[1].rows = Array.from({ length: 4096 }, (_, i) => ({ id: `r${i}`, cells: ["x".repeat(200)] }));
+  big.root.children[0].tiles = big.root.children[0].tiles.slice(0, 1);
+  big.root.children[0].equivalent = "tree";
+  assert.equal(one.show(big).ok, true);
+  one.drop();
+  two.drop();
+});

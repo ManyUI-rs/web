@@ -1,6 +1,6 @@
 # ManyUI-rs Web adapter
 
-Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Pinch gestures and a canvas renderer for very large treemaps are not done yet.
+Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Prebuilt packages are published by revision (see Packages). Pinch gestures, a canvas renderer for very large treemaps and a Nix build of the package are not done yet.
 
 The intended adapter draws ManyUI documents graphically in a web page, as an embeddable component sized by its container. Its first use is the ClusterConsole console's treemaps (`Tiles` with an accessible `Tree` or `Table` equivalent), which would replace ClusterConsole's own drawing code once the adapter can.
 
@@ -37,5 +37,15 @@ node tests/perf.mjs                                   # timings with 4,000 and 8
 ```
 
 Fetching the pinned crates over SSH needs `CARGO_NET_GIT_FETCH_WITH_CLI=true`.
+
+## Packages
+
+`scripts/package.sh`, run on a clean commit, builds `dist/manyui-web-<revision>/` (MUI-036):
+- `manyui_web-<revision>-core-<manyui-core revision>.wasm`;
+- the ES modules, their types and `manyui-web.css`;
+- `LICENSE`;
+- `MANIFEST.md`, with the source revisions, the rustc version, the compressed sizes and a SHA-256 per file.
+
+Build paths are remapped, so the module names no directory or account, and the same rustc gives the same bytes on any machine. A host copies that directory, serves it from its own origin and checks it against the manifest; it needs no Rust toolchain. Packages are published on the `packages` branch, one directory per revision, so a host fetches one by revision from the forge and records its SHA-256, as it does for any vendored file.
 
 Licence: MIT; see [LICENSE](LICENSE).

@@ -45,7 +45,7 @@ command rm -rf "$out"
 mkdir -p "$out"
 wasm="manyui_web-$short_web-core-$short_core.wasm"
 command cp -f "$built" "$out/$wasm"
-for file in engine.js engine.d.ts component.js component.d.ts manyui-web.css; do
+for file in engine.js engine.d.ts component.js component.d.ts app.js app.d.ts manyui-web.css; do
     command cp -f "js/$file" "$out/$file"
 done
 command cp -f LICENSE "$out/LICENSE"

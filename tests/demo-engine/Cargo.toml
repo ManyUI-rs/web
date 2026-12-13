@@ -1,0 +1,25 @@
+[package]
+name = "manyui-demo-engine"
+description = "A console engine for the browser tests of js/app.js: nodes from a fake API"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Built on its own, for wasm32-unknown-unknown.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+manyui-app = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "c56a3bbce0489f2702add48297b3c68cabdb774c", features = ["json"] }
+manyui-core = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "c56a3bbce0489f2702add48297b3c68cabdb774c" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

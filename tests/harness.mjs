@@ -22,9 +22,20 @@ export async function chrome() {
   return sub ? join(dir, sub, "chrome-headless-shell") : null;
 }
 
-export function serve() {
+const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'";
+
+/**
+ * Serve the repository with a strict CSP. `api(request, response, url)`,
+ * if given, answers first and returns true when it did; `fallback` maps a
+ * path prefix to the file served under it (a single-page app's routes).
+ */
+export function serve(api = null, fallback = {}) {
   const server = createServer(async (request, response) => {
-    const path = normalize(join(root, decodeURIComponent(new URL(request.url, "http://x").pathname)));
+    const url = new URL(request.url, "http://x");
+    if (api && (await api(request, response, url))) return;
+    const prefix = Object.keys(fallback).find((start) => url.pathname.startsWith(start));
+    const file = prefix ? fallback[prefix] : decodeURIComponent(url.pathname);
+    const path = normalize(join(root, file));
     if (!path.startsWith(root)) {
       response.writeHead(403).end();
       return;
@@ -33,7 +44,7 @@ export function serve() {
       const body = await readFile(path);
       response.writeHead(200, {
         "content-type": types[extname(path)] ?? "application/octet-stream",
-        "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'",
+        "content-security-policy": csp,
       });
       response.end(body);
     } catch {

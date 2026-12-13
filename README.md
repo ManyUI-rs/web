@@ -27,12 +27,39 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
   - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile with `activateOn: "click"`. Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander toggles the row.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
 
+## A product console
+
+`js/app.js` hosts a product's console engine (MUI-038 to MUI-044). The engine is a Rust crate implementing `manyui_app::Engine`, exported with `manyui_app::export_engine!` and built for `wasm32-unknown-unknown`.
+
+`mountConsole(element, {manyui, engine, apiBase, consoleBase, webBase, writeHeaders, onSignIn})`:
+- runs the engine's requests with `fetch` on the page's own origin, with the product's session cookie, and with `writeHeaders` (the product's CSRF header) on everything but GET;
+- follows no redirect, caches nothing, and refuses any path or URL that would leave the API base (`checkPath`, `apiUrl`);
+- gives the engine only UTF-8 JSON bodies up to `maxBodyBytes` (4 MiB by default); anything else reaches it as status 0;
+- runs its polls one request at a time, paused while the page is hidden, slower on 429, 5xx and network errors (as `Retry-After` says, else doubling; never below the period nor above 5 minutes, showing the stale notice while it waits), and stops them on 401 and 403;
+- runs its event streams, resuming from the last event ID or from the point the engine read in the data (`resumeAt`), backing off up to 30 s. The product must answer its streams without redirects: `EventSource` cannot refuse one;
+- keeps the route in the URL (`consoleBase` + route), so that deep links, reload, and back and forward work. Routes from the engine and from the URL are checked as manyui-app's `Route` is (`checkRoute`): relative, no dot segment or encoded separator, no control, bidirectional character, raw space (`%20` is allowed), backslash or `#`; a refused URL opens `initialRoute`;
+- follows a hand-off only in answer to what the person just did, and only under `webBase`, outside `consoleBase`;
+- stops, and says the view cannot be shown, if the engine traps;
+- draws each view with the component, under a navigation that fits the width.
+
+Bases are absolute paths that start and end with `/`.
+
+Widths (MUI-044):
+- **compact**, below 600 px: a 44 px menu button opens the navigation over the view;
+- **medium**: a narrow rail;
+- **expanded**, from 960 px: a sidebar.
+
+Targets are at least 44 px, and the page never scrolls sideways. The product's API decides everything; the host and the engine decide nothing.
+
+`tests/demo-engine` is a small engine for the browser test, which runs it against a fake API at 800 px and at 360 px.
+
 ## Build and test
 
 ```sh
 cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
-node --test tests/*.test.mjs                          # the module, and the component in headless Chromium (CDP, strict CSP)
+(cd tests/demo-engine && cargo build --release --target wasm32-unknown-unknown) # the demo console engine
+node --test tests/*.test.mjs                          # the module, the component and the console in headless Chromium (CDP, strict CSP)
 node tests/perf.mjs                                   # timings with 4,000 and 8,000 tiles
 ```
 

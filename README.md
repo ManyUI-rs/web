@@ -27,12 +27,33 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
   - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile with `activateOn: "click"`. Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander toggles the row.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
 
+## A product console
+
+`js/app.js` hosts a product's console engine (MUI-038 to MUI-044). The engine is a Rust crate implementing `manyui_app::Engine`, exported with `manyui_app::export_engine!` and built for `wasm32-unknown-unknown`.
+
+`mountConsole(element, {manyui, engine, apiBase, consoleBase, writeHeaders, onSignIn})`:
+- runs the engine's requests with `fetch` on the page's own origin, with the product's session cookie, and with `writeHeaders` (the product's CSRF header) on everything but GET;
+- follows no redirect, and refuses any path or URL that would leave the API base (`checkPath`, `apiUrl`);
+- runs its polls and event streams, resuming a stream from its last event ID;
+- keeps the route in the URL (`consoleBase` + route), so that deep links, reload, and back and forward work;
+- draws each view with the component, under a navigation that fits the width.
+
+Widths (MUI-044):
+- **compact**, below 600 px: a 44 px menu button opens the navigation over the view;
+- **medium**: a narrow rail;
+- **expanded**, from 960 px: a sidebar.
+
+Targets are at least 44 px, and the page never scrolls sideways. The product's API decides everything; the host and the engine decide nothing.
+
+`tests/demo-engine` is a small engine for the browser test, which runs it against a fake API at 800 px and at 360 px.
+
 ## Build and test
 
 ```sh
 cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
-node --test tests/*.test.mjs                          # the module, and the component in headless Chromium (CDP, strict CSP)
+(cd tests/demo-engine && cargo build --release --target wasm32-unknown-unknown) # the demo console engine
+node --test tests/*.test.mjs                          # the module, the component and the console in headless Chromium (CDP, strict CSP)
 node tests/perf.mjs                                   # timings with 4,000 and 8,000 tiles
 ```
 

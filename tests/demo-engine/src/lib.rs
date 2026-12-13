@@ -5,9 +5,9 @@
 //! - `events`: `GET /api/events`, which the fake API answers 401;
 //! - `drain/<name>`: a `POST`, which must carry the CSRF header;
 //! - `busy`: polls `/api/busy` every second, which the fake API answers
-//!   429 with `Retry-After`, then 401;
-//! - `show/plain`, `show/huge`: answers the host refuses (not JSON, too
-//!   large), which reach the engine as status 0.
+//!   429 with `Retry-After` 3, then 0, then 401;
+//! - `show/plain`, `show/huge`, `show/latin1`: answers the host refuses
+//!   (not JSON, too large, not UTF-8), which reach the engine as status 0.
 use manyui_app::{
     export_engine, AppIntent, ApiPath, Effect, Engine, Method, NavEntry, Request, RequestId,
     Response, Route, StreamEvent, Subscription, SubscriptionId, View,
@@ -156,7 +156,7 @@ impl Engine for Demo {
         } else if let Some(name) = at.strip_prefix("drain/") {
             let body = serde_json::json!({ "node": name }).to_string();
             effects.push(self.request(Method::Post, "/api/drain", Some(body)));
-        } else if let Some(name @ ("plain" | "huge")) = at.strip_prefix("show/") {
+        } else if let Some(name @ ("plain" | "huge" | "latin1")) = at.strip_prefix("show/") {
             effects.push(self.request(Method::Get, &format!("/api/{name}"), None));
         } else if let Some(name) = at.strip_prefix("nodes/") {
             let name = name.to_owned();

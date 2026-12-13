@@ -131,7 +131,7 @@ function element(tag, className, text) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A body read up to `limit` bytes, or null past it. */
+/** A body read up to `limit` bytes, null past it, undefined if not UTF-8. */
 async function readCapped(response, limit) {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > limit) {
@@ -158,7 +158,11 @@ async function readCapped(response, limit) {
     bytes.set(chunk, at);
     at += chunk.length;
   }
-  return decoder.decode(bytes);
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 function json(response) {
@@ -166,9 +170,23 @@ function json(response) {
   return type === "application/json" || type.endsWith("+json");
 }
 
+/** The longest wait between two polls: 5 minutes. */
+export const MAX_POLL_DELAY_MS = 300000;
+
+/**
+ * The wait before the next poll, in milliseconds: the period after an
+ * answer, else what Retry-After says or twice the last wait, never below
+ * the period and never above MAX_POLL_DELAY_MS (unless the period is).
+ */
+export function pollDelay(period, previous, failed, retryAfterMs = null) {
+  if (!failed) return period;
+  const wanted = retryAfterMs ?? previous * 2;
+  return Math.max(period, Math.min(wanted, MAX_POLL_DELAY_MS));
+}
+
 /** Seconds or an HTTP date in `Retry-After`, in milliseconds, or null. */
 function retryAfter(response) {
-  const value = response.headers.get("retry-after");
+  const value = response.headers.get("retry-after")?.trim();
   if (!value) return null;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
@@ -374,6 +392,9 @@ export async function mountConsole(root, options) {
       if (text === null) {
         options.onError?.({ code: "too-large" });
         status = 0;
+      } else if (text === undefined) {
+        options.onError?.({ code: "encoding" });
+        status = 0;
       } else if (text !== "" && !json(response)) {
         options.onError?.({ code: "content-type" });
         status = 0;
@@ -388,8 +409,8 @@ export async function mountConsole(root, options) {
   }
 
   // A poll: one request at a time, paused while the page is hidden, slower
-  // on 429, 5xx and network errors (as Retry-After says, else doubling),
-  // stopped on 401 and 403 (MUI-041).
+  // on 429, 5xx and network errors (as Retry-After says, else doubling,
+  // between the period and 5 minutes), stopped on 401 and 403 (MUI-041).
   function poll(effect) {
     const period = Math.max(effect.periodMs, 1000);
     const state = { stopped: false, timer: null };
@@ -413,12 +434,11 @@ export async function mountConsole(root, options) {
         unsubscribe(effect.id);
         return;
       }
-      if (status === 0 || status === 429 || status >= 500) {
-        delay = (response && retryAfter(response)) ?? Math.min(delay * 2, 300000);
-      } else {
-        delay = period;
-      }
-      state.timer = setTimeout(run, Math.max(delay, period));
+      const failed = status === 0 || status === 429 || status >= 500;
+      delay = pollDelay(period, delay, failed, response && failed ? retryAfter(response) : null);
+      // Waiting longer than asked: the view may be getting old.
+      if (delay > period && notice.hidden) show(labels.stale);
+      state.timer = setTimeout(run, delay);
     };
     state.stop = () => {
       state.stopped = true;

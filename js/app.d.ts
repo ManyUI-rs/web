@@ -28,6 +28,10 @@ export function apiUrl(base: string, path: string, query?: [string, string][]): 
 export function checkRoute(route: string): boolean;
 /** `route` under `consoleBase`, on this origin, or null. */
 export function routeUrl(consoleBase: string, route: string): URL | null;
+/** The longest wait between two polls: 5 minutes. */
+export const MAX_POLL_DELAY_MS: number;
+/** The wait before the next poll: the period, or Retry-After or doubling, kept between the period and MAX_POLL_DELAY_MS. */
+export function pollDelay(period: number, previous: number, failed: boolean, retryAfterMs?: number | null): number;
 /** The default largest response body: 4 MiB. */
 export const MAX_BODY_BYTES: number;
 
@@ -54,7 +58,7 @@ export interface ConsoleOptions {
   /** The product answered 401. */
   onSignIn?: () => void;
   /**
-   * Codes: "route", "path", "too-large", "content-type", "hand-off",
+   * Codes: "route", "path", "too-large", "content-type", "encoding", "hand-off",
    * "engine" (the engine trapped: the console stops), or a manyui-app/1 error.
    */
   onError?: (error: { code: string; detail?: string }) => void;

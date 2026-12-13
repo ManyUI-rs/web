@@ -1,7 +1,7 @@
 // Runs in the page at /console/nodes; writes `{passed, failed}` into
 // #result. The fake API is tests/console.test.mjs.
 import { init } from "/js/engine.js";
-import { apiUrl, checkPath, checkRoute, mountConsole, routeUrl, widthClass } from "/js/app.js";
+import { apiUrl, checkPath, checkRoute, mountConsole, pollDelay, routeUrl, widthClass } from "/js/app.js";
 
 const results = { passed: [], failed: [] };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -35,6 +35,12 @@ try {
   }
   check("a route stays under the console base", routeUrl("/console/", "nodes/n1")?.href === `${location.origin}/console/nodes/n1`);
   check("a hostile route has no URL", routeUrl("/console/", "/evil.example/x") === null && routeUrl("/console/", "..%2f") === null);
+  // Poll pacing: never below the period, never above 5 minutes.
+  check("an answer keeps the period", pollDelay(2000, 8000, false, 0) === 2000);
+  check("Retry-After 0 waits the period", pollDelay(2000, 2000, true, 0) === 2000);
+  check("a huge Retry-After is capped", pollDelay(2000, 2000, true, 1e12) === 300000);
+  check("failures double, capped", pollDelay(2000, 4000, true) === 8000 && pollDelay(2000, 200000, true) === 300000);
+  check("a long period is kept", pollDelay(600000, 600000, true, 0) === 600000);
   check("width classes", [widthClass(320), widthClass(599), widthClass(600), widthClass(959), widthClass(960)].join() === "compact,compact,medium,medium,expanded");
 
   const manyui = await init("/target/wasm32-unknown-unknown/release/manyui_web.wasm");
@@ -100,12 +106,15 @@ try {
   await until("a non-JSON body is refused", () => errors.some((e) => e.code === "content-type"), () => JSON.stringify(errors));
   app.open("show/huge");
   await until("a body over the cap is refused", () => errors.some((e) => e.code === "too-large"), () => JSON.stringify(errors));
+  app.open("show/latin1");
+  await until("a body that is not UTF-8 is refused", () => errors.some((e) => e.code === "encoding"), () => JSON.stringify(errors));
   check("refused bodies reach the engine as no answer", !text().includes("login page") && !text().includes("xxxx"), text);
 
-  // A poll: 429 with Retry-After 3, then 401, which stops it (the server
-  // counts the requests).
+  // A poll: 429 with Retry-After 3, then with 0, then 401, which stops it
+  // (the server counts the requests). Backing off shows the stale notice.
   app.open("busy");
   await until("the poll page", () => text().includes("Polling."), text);
+  await until("backing off says the view may be old", () => text().includes("not been updated"), text);
   await sleep(6000);
 
   // Hostile routes, from code or from the URL, are refused before the engine.

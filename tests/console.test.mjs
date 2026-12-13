@@ -35,12 +35,17 @@ test("a console engine in a page, on a computer and a phone", async (t) => {
     }
     if (url.pathname === "/api/busy") {
       busy.push(Date.now());
-      if (busy.length === 1) {
-        response.writeHead(429, { "content-type": "application/json", "retry-after": "3" });
+      if (busy.length <= 2) {
+        response.writeHead(429, { "content-type": "application/json", "retry-after": busy.length === 1 ? "3" : "0" });
         response.end("{}");
         return true;
       }
       return json(401, { error: "sign in" }), true;
+    }
+    if (url.pathname === "/api/latin1") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(Buffer.from([0x22, 0xe9, 0x22]));
+      return true;
     }
     if (url.pathname === "/api/huge") return json(200, "x".repeat(70000)), true;
     if (url.pathname === "/api/watch") {
@@ -66,9 +71,11 @@ test("a console engine in a page, on a computer and a phone", async (t) => {
     assert.ok(seen.includes("GET /api/watch?since=0"), seen.join("; "));
     assert.ok(seen.includes("GET /api/watch?since=7"), seen.join("; "));
     assert.ok(seen.includes("POST /api/drain"), seen.join("; "));
-    // A poll waits as Retry-After says after a 429, and stops on 401.
-    assert.equal(busy.length, 2, `polled ${busy.length} times`);
+    // A poll waits as Retry-After says after a 429 (but at least its
+    // period after "0"), and stops on 401.
+    assert.equal(busy.length, 3, `polled ${busy.length} times`);
     assert.ok(busy[1] - busy[0] >= 2900, `polled again after ${busy[1] - busy[0]} ms`);
+    assert.ok(busy[2] - busy[1] >= 900, `polled a third time after ${busy[2] - busy[1]} ms`);
     // Hostile routes and paths never reach the server.
     assert.ok(!seen.some((line) => line.includes("evil") || line.includes("..")), seen.join("; "));
   } finally {

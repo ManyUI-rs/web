@@ -5,6 +5,10 @@
 // with the product's session (its cookie, and its CSRF header on writes),
 // keeps the route in the URL, and draws each view with the `web` component,
 // on a phone or a computer. It decides nothing: the product's API does.
+//
+// Everything the engine gives (paths, routes) and everything the URL holds
+// is checked here again: routes come from product data and from links
+// anyone can craft.
 import { mount } from "./component.js";
 
 const encoder = new TextEncoder();
@@ -13,6 +17,9 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 /** Width classes, in CSS pixels (MUI-044). */
 export const COMPACT_BELOW = 600;
 export const EXPANDED_FROM = 960;
+
+/** The largest response body given to an engine, by default. */
+export const MAX_BODY_BYTES = 4 << 20;
 
 export function widthClass(width) {
   if (width < COMPACT_BELOW) return "compact";
@@ -29,9 +36,17 @@ export const CONSOLE_LABELS = {
   unreachable: "The service cannot be reached.",
 };
 
-// What MUI-039 refuses in a path, before any URL is built.
+// Controls (C0, space, DEL, C1) and separators a path never holds raw.
+// A space must be encoded (%20), as URL syntax requires; encoded, it is
+// allowed, as in manyui-app's ApiPath.
 const FORBIDDEN = /[\u0000- \u007f-\u009f\\;?#]/u;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 const BIDI = /[‪-‮⁦-⁩‎‏؜]/u;
+
+function dotSegment(segment) {
+  const lower = segment.toLowerCase().replaceAll("%2e", ".");
+  return lower === "." || lower === "..";
+}
 
 /** Whether `path` may be requested under the API base (MUI-039). */
 export function checkPath(path) {
@@ -45,11 +60,32 @@ export function checkPath(path) {
     } catch {
       return false;
     }
-    if (decoded === "." || decoded === ".." || FORBIDDEN.test(decoded.replace(/ /g, "")) || BIDI.test(decoded)) {
-      return false;
-    }
+    if (dotSegment(segment) || CONTROL.test(decoded) || BIDI.test(decoded)) return false;
   }
   return true;
+}
+
+/**
+ * Whether `route` may be used (MUI-040): relative to the console's base,
+ * with no dot segment or encoded separator in its path, no control,
+ * bidirectional character, space, backslash or `#`. As manyui-app's Route.
+ */
+export function checkRoute(route) {
+  if (typeof route !== "string" || route.length === 0 || route.length > 2048) return false;
+  if (/[\u0000- \u007f-\u009f\\#]/u.test(route) || BIDI.test(route)) return false;
+  const path = route.split("?")[0];
+  if (path.startsWith("/")) return false;
+  for (const segment of path.split("/")) {
+    if (/%(2f|5c|25)/i.test(segment) || dotSegment(segment)) return false;
+  }
+  return true;
+}
+
+function checkBase(base, name) {
+  if (typeof base !== "string" || !base.startsWith("/") || base.startsWith("//") || !base.endsWith("/") || !checkPath(base)) {
+    throw new Error(`manyui-app: ${name} must be an absolute path ending in "/"`);
+  }
+  return base;
 }
 
 /**
@@ -64,6 +100,15 @@ export function apiUrl(base, path, query = []) {
   const url = new URL(prefix + path, root);
   if (url.origin !== root.origin || !url.pathname.startsWith(prefix + "/")) return null;
   for (const [name, value] of query) url.searchParams.append(name, value);
+  return url;
+}
+
+/** The URL of `route` under `consoleBase`, on this origin, or null. */
+export function routeUrl(consoleBase, route) {
+  if (!checkRoute(route)) return null;
+  const base = new URL(consoleBase, location.origin);
+  const url = new URL(route, base);
+  if (url.origin !== location.origin || !url.pathname.startsWith(base.pathname)) return null;
   return url;
 }
 
@@ -84,31 +129,90 @@ function element(tag, className, text) {
   return node;
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A body read up to `limit` bytes, or null past it. */
+async function readCapped(response, limit) {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) {
+    response.body?.cancel();
+    return null;
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  return decoder.decode(bytes);
+}
+
+function json(response) {
+  const type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  return type === "application/json" || type.endsWith("+json");
+}
+
+/** Seconds or an HTTP date in `Retry-After`, in milliseconds, or null. */
+function retryAfter(response) {
+  const value = response.headers.get("retry-after");
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+}
+
 /**
  * Mount a console in `root`. Options:
  * - `manyui`: the `web` module from `init`;
  * - `engine`: the product engine's .wasm (URL, Response, bytes or Module);
  * - `apiBase`: the product API's base on this origin, such as "/";
  * - `consoleBase`: the URL path routes live under, such as "/console/";
- * - `webBase`: where hand-offs go on this origin (default "/");
+ * - `webBase`: where hand-offs go on this origin, outside `consoleBase`;
+ * - `initialRoute`: the route when the URL holds none, or a refused one;
  * - `writeHeaders`: headers on every request but GET, such as the
  *   product's CSRF header `{"X-ClusterConsole-Session": "1"}`;
+ * - `maxBodyBytes`: the largest response body (default 4 MiB);
  * - `onSignIn`: called when the product answers 401;
  * - `labels`, `consoleLabels`, `activateOn`: as for the component.
+ * Bases are absolute paths ending in "/". The product's event streams must
+ * answer without redirects, which EventSource cannot refuse.
  * Returns `{open(route), widthClass(), unmount()}`.
  */
 export async function mountConsole(root, options) {
+  const consoleBase = checkBase(options.consoleBase ?? "/", "consoleBase");
+  const apiBase = checkBase(options.apiBase ?? "/", "apiBase");
+  const webBase = options.webBase === undefined ? null : checkBase(options.webBase, "webBase");
+  // A hand-off leaves the console: never back into it.
+  if (webBase !== null && (webBase === consoleBase || (consoleBase !== "/" && webBase.startsWith(consoleBase)))) {
+    throw new Error("manyui-app: webBase must lie outside consoleBase");
+  }
+  const initialRoute = options.initialRoute ?? null;
+  if (initialRoute !== null && !checkRoute(initialRoute)) throw new Error("manyui-app: initialRoute is refused");
+  const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
   const instance = await instantiate(options.engine);
   const exports = instance.exports;
   const labels = { ...CONSOLE_LABELS, ...options.consoleLabels };
-  const consoleBase = options.consoleBase ?? "/";
-  const apiBase = options.apiBase ?? "/";
-  const webBase = options.webBase ?? "/";
   const writeHeaders = options.writeHeaders ?? {};
   const subscriptions = new Map();
   let drawnAt = 0;
   let staleAfter = null;
   let mounted = true;
+  let broken = false;
 
   // The frame: a bar with the menu button (compact), the navigation, the
   // view. Navigation links are real links, so that they open in a new tab.
@@ -155,21 +259,44 @@ export async function mountConsole(root, options) {
     notice.hidden = !text;
   };
 
-  // One call to the engine, in manyui-app/1.
+  const stopAll = () => {
+    for (const id of [...subscriptions.keys()]) unsubscribe(id);
+  };
+
+  // One call to the engine, in manyui-app/1. An engine that traps may have
+  // lost its state: the console stops and says so.
   const call = (request) => {
-    const bytes = encoder.encode(JSON.stringify(request));
-    const ptr = exports.manyui_app_alloc(bytes.length);
-    new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
-    const length = exports.manyui_app_call(ptr, bytes.length);
-    const at = exports.manyui_app_answer();
-    const answer = JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer, at, length)));
+    if (broken || !mounted) return;
+    let answer;
+    try {
+      const bytes = encoder.encode(JSON.stringify(request));
+      const ptr = exports.manyui_app_alloc(bytes.length);
+      if (ptr === 0) throw new Error("call too large");
+      try {
+        new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
+      } catch (error) {
+        exports.manyui_app_free(ptr, bytes.length);
+        throw error;
+      }
+      const length = exports.manyui_app_call(ptr, bytes.length);
+      const at = exports.manyui_app_answer();
+      answer = JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer, at, length)));
+    } catch (error) {
+      broken = true;
+      stopAll();
+      show(labels.refused);
+      options.onError?.({ code: "engine", detail: String(error?.message ?? error) });
+      return;
+    }
     if (!answer.ok) {
       show(labels.refused);
       options.onError?.(answer.error);
       return;
     }
     if (answer.view) draw(answer.view);
-    for (const effect of answer.effects) apply(effect);
+    // A hand-off leaves the page: only for what the person just did.
+    const gesture = request.call === "intent";
+    for (const effect of answer.effects) apply(effect, gesture);
   };
 
   const component = mount(viewRoot, {
@@ -183,70 +310,125 @@ export async function mountConsole(root, options) {
     onIntent: (event) => call({ call: "intent", intent: event }),
   });
 
-  const href = (route) => consoleBase + route;
   const routeOf = () => {
     const path = location.pathname + location.search;
-    return path.startsWith(consoleBase) ? path.slice(consoleBase.length) : "";
+    if (!path.startsWith(consoleBase)) return initialRoute;
+    const route = path.slice(consoleBase.length);
+    return checkRoute(route) ? route : initialRoute;
   };
 
   function draw(view) {
-    list.replaceChildren(
-      ...view.navigation.map((entry) => {
-        const item = element("li");
-        const link = element("a", "manyui-console-link", entry.label);
-        link.href = href(entry.route);
-        if (entry.current) link.setAttribute("aria-current", "page");
-        link.addEventListener("click", (event) => {
-          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          setMenu(false);
-          call({ call: "intent", intent: { type: "navigate", route: entry.route } });
-        });
-        item.append(link);
-        return item;
-      }),
-    );
+    const entries = [];
+    for (const entry of view.navigation) {
+      const url = routeUrl(consoleBase, entry.route);
+      if (!url) {
+        options.onError?.({ code: "route" });
+        continue;
+      }
+      const item = element("li");
+      const link = element("a", "manyui-console-link", entry.label);
+      link.href = url.href;
+      if (entry.current) link.setAttribute("aria-current", "page");
+      link.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        setMenu(false);
+        call({ call: "intent", intent: { type: "navigate", route: entry.route } });
+      });
+      item.append(link);
+      entries.push(item);
+    }
+    list.replaceChildren(...entries);
     if (component.render(view.document)) show("");
     drawnAt = Date.now();
     staleAfter = view.staleAfterMs;
   }
 
+  // Perform a request; give the engine its answer. Returns the status (0
+  // for no answer) and the response, for a poll to pace itself.
   async function perform(request) {
     const url = apiUrl(apiBase, request.path, request.query);
     if (!url) {
       options.onError?.({ code: "path" });
-      return;
+      return { status: 0, response: null };
     }
     const headers = { Accept: "application/json" };
     if (request.method !== "GET") Object.assign(headers, writeHeaders);
     if (request.body !== null) headers["Content-Type"] = "application/json";
     let status = 0;
     let body = "";
+    let response = null;
     try {
-      // No redirect is followed: one to another origin would carry the
-      // session (MUI-039).
-      const response = await fetch(url, {
+      // No redirect is followed (one to another origin would carry the
+      // session), and nothing is cached: answers hold product data.
+      response = await fetch(url, {
         method: request.method,
         credentials: "same-origin",
         redirect: "error",
+        cache: "no-store",
         headers,
         body: request.body ?? undefined,
       });
       status = response.status;
-      body = await response.text();
+      const text = await readCapped(response, maxBody);
+      if (text === null) {
+        options.onError?.({ code: "too-large" });
+        status = 0;
+      } else if (text !== "" && !json(response)) {
+        options.onError?.({ code: "content-type" });
+        status = 0;
+      } else {
+        body = text;
+      }
     } catch {
       show(labels.unreachable);
     }
-    if (mounted) call({ call: "response", request: request.id, status, body });
+    call({ call: "response", request: request.id, status, body });
+    return { status, response };
   }
 
-  function subscribe(effect) {
-    unsubscribe(effect.id);
-    if (effect.kind === "poll") {
-      const timer = setInterval(() => perform(effect.request), Math.max(effect.periodMs, 1000));
-      subscriptions.set(effect.id, { stop: () => clearInterval(timer) });
-      return;
-    }
+  // A poll: one request at a time, paused while the page is hidden, slower
+  // on 429, 5xx and network errors (as Retry-After says, else doubling),
+  // stopped on 401 and 403 (MUI-041).
+  function poll(effect) {
+    const period = Math.max(effect.periodMs, 1000);
+    const state = { stopped: false, timer: null };
+    let delay = period;
+    const visible = () =>
+      document.visibilityState !== "hidden"
+        ? Promise.resolve()
+        : new Promise((resolve) => document.addEventListener("visibilitychange", function wait() {
+            if (document.visibilityState !== "hidden") {
+              document.removeEventListener("visibilitychange", wait);
+              resolve();
+            }
+          }));
+    const run = async () => {
+      if (state.stopped) return;
+      await visible();
+      if (state.stopped) return;
+      const { status, response } = await perform(effect.request);
+      if (state.stopped) return;
+      if (status === 401 || status === 403) {
+        unsubscribe(effect.id);
+        return;
+      }
+      if (status === 0 || status === 429 || status >= 500) {
+        delay = (response && retryAfter(response)) ?? Math.min(delay * 2, 300000);
+      } else {
+        delay = period;
+      }
+      state.timer = setTimeout(run, Math.max(delay, period));
+    };
+    state.stop = () => {
+      state.stopped = true;
+      clearTimeout(state.timer);
+    };
+    subscriptions.set(effect.id, state);
+    state.timer = setTimeout(run, period);
+  }
+
+  function stream(effect) {
     const state = { resume: effect.resume, source: null, retry: null, stopped: false, delay: 1000 };
     const connect = () => {
       const query = [...effect.query];
@@ -258,18 +440,29 @@ export async function mountConsole(root, options) {
       }
       const source = new EventSource(url);
       state.source = source;
-      source.addEventListener("message", (message) => {
-        state.delay = 1000;
-        if (message.lastEventId) state.resume = message.lastEventId;
-        call({ call: "event", subscription: effect.id, data: message.data, resume: message.lastEventId || null });
-      });
-      source.addEventListener("error", () => {
-        // Resume from the last event, never by fetching everything again.
+      const names = effect.events?.length ? effect.events : ["message"];
+      for (const name of names) {
+        source.addEventListener(name, (message) => {
+          if (!(message instanceof MessageEvent)) return;
+          state.delay = 1000;
+          if (message.data.length > maxBody) {
+            options.onError?.({ code: "too-large" });
+            return;
+          }
+          // The event's own ID, where the product sends one; an engine
+          // reading the point in the data answers with resumeAt.
+          if (message.lastEventId) state.resume = message.lastEventId;
+          call({ call: "event", subscription: effect.id, event: name, data: message.data, id: message.lastEventId || null });
+        });
+      }
+      source.onerror = () => {
+        // Resume from the last point, never by fetching everything again,
+        // backing off up to 30 s.
         source.close();
         if (state.stopped) return;
         state.retry = setTimeout(connect, state.delay);
         state.delay = Math.min(state.delay * 2, 30000);
-      });
+      };
     };
     state.stop = () => {
       state.stopped = true;
@@ -285,34 +478,54 @@ export async function mountConsole(root, options) {
     subscriptions.delete(id);
   }
 
-  function apply(effect) {
+  function go(route, replace) {
+    const url = routeUrl(consoleBase, route);
+    if (!url) {
+      options.onError?.({ code: "route" });
+      return;
+    }
+    if (replace) history.replaceState(null, "", url);
+    else history.pushState(null, "", url);
+    call({ call: "open", route });
+  }
+
+  function apply(effect, gesture) {
     switch (effect.type) {
       case "request":
         perform(effect);
         break;
       case "subscribe":
-        subscribe(effect);
+        unsubscribe(effect.id);
+        if (effect.kind === "poll") poll(effect);
+        else stream(effect);
         break;
       case "unsubscribe":
         unsubscribe(effect.id);
         break;
+      case "resumeAt": {
+        const state = subscriptions.get(effect.subscription);
+        if (state && "resume" in state) state.resume = effect.resume;
+        break;
+      }
       case "redraw":
         break;
       case "navigate":
-        history.pushState(null, "", href(effect.route));
-        call({ call: "open", route: effect.route });
+        go(effect.route, false);
         break;
       case "replace":
-        history.replaceState(null, "", href(effect.route));
-        call({ call: "open", route: effect.route });
+        go(effect.route, true);
         break;
       case "signIn":
         show(labels.signIn);
         options.onSignIn?.();
         break;
       case "handOff": {
-        const url = apiUrl(webBase, effect.path);
-        if (url) location.assign(url);
+        const url = webBase && gesture ? apiUrl(webBase, effect.path) : null;
+        if (url) {
+          location.assign(url);
+        } else {
+          options.onError?.({ code: "hand-off" });
+        }
         break;
       }
       default:
@@ -321,7 +534,10 @@ export async function mountConsole(root, options) {
     }
   }
 
-  const onPopState = () => call({ call: "open", route: routeOf() || options.initialRoute });
+  const onPopState = () => {
+    const route = routeOf();
+    if (route) call({ call: "open", route });
+  };
   addEventListener("popstate", onPopState);
 
   const staleTimer = setInterval(() => {
@@ -330,8 +546,12 @@ export async function mountConsole(root, options) {
     }
   }, 1000);
 
-  const open = (route) => call({ call: "open", route });
-  open(routeOf() || options.initialRoute);
+  const open = (route) => {
+    if (checkRoute(route)) call({ call: "open", route });
+    else options.onError?.({ code: "route" });
+  };
+  const first = routeOf();
+  if (first) open(first);
 
   return {
     open,
@@ -339,7 +559,7 @@ export async function mountConsole(root, options) {
     unmount() {
       if (!mounted) return;
       mounted = false;
-      for (const id of [...subscriptions.keys()]) unsubscribe(id);
+      stopAll();
       clearInterval(staleTimer);
       removeEventListener("popstate", onPopState);
       observer.disconnect();

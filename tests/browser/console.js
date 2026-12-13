@@ -1,7 +1,7 @@
 // Runs in the page at /console/nodes; writes `{passed, failed}` into
 // #result. The fake API is tests/console.test.mjs.
 import { init } from "/js/engine.js";
-import { apiUrl, checkPath, mountConsole, widthClass } from "/js/app.js";
+import { apiUrl, checkPath, checkRoute, mountConsole, routeUrl, widthClass } from "/js/app.js";
 
 const results = { passed: [], failed: [] };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -28,6 +28,13 @@ try {
   check("an API URL stays on this origin", apiUrl("/", "/api/nodes", [["since", "1 2"]])?.href === `${location.origin}/api/nodes?since=1+2`);
   check("another origin is refused", apiUrl("https://evil.example/", "/api/nodes") === null);
   check("the base prefix is kept", apiUrl("/product/", "/api/nodes")?.pathname === "/product/api/nodes");
+  // Routes (MUI-040): relative to the console's base, as manyui-app's Route.
+  for (const good of ["nodes", "nodes/n1", "events?since=3", "a%20b", "nodes/..x"]) check(`route ${good}`, checkRoute(good));
+  for (const bad of ["", "/evil.example/x", "//evil.example/x", "..%2f", "../x", "a/./b", "a/%2E%2e/b", "a%2fb", "a%5cb", "a%252e", "a b", "a\\b", "a#b", "a\u0000", "a\u202e"]) {
+    check(`route refused ${JSON.stringify(bad)}`, !checkRoute(bad));
+  }
+  check("a route stays under the console base", routeUrl("/console/", "nodes/n1")?.href === `${location.origin}/console/nodes/n1`);
+  check("a hostile route has no URL", routeUrl("/console/", "/evil.example/x") === null && routeUrl("/console/", "..%2f") === null);
   check("width classes", [widthClass(320), widthClass(599), widthClass(600), widthClass(959), widthClass(960)].join() === "compact,compact,medium,medium,expanded");
 
   const manyui = await init("/target/wasm32-unknown-unknown/release/manyui_web.wasm");
@@ -39,6 +46,7 @@ try {
     apiBase: "/",
     consoleBase: "/console/",
     writeHeaders: { "X-Test-CSRF": "1" },
+    maxBodyBytes: 65536,
     onSignIn: () => signIns++,
     onError: (error) => errors.push(error),
   });
@@ -48,9 +56,10 @@ try {
   await until("the nodes are drawn", () => text().includes("n1") && text().includes("Draining"), text);
   await until("the stream adds a node", () => text().includes("n3"), text);
   // The fake stream ends: the host reconnects after a second, resuming
-  // from the last event ID (the test checks `since=7` on the server).
+  // from the revision the engine read in the data (the test checks
+  // `since=7` on the server).
   await sleep(1500);
-  check("navigation entries are links", links().map((a) => a.getAttribute("href")).join() === "/console/nodes,/console/events");
+  check("navigation entries are links", links().map((a) => new URL(a.href).pathname).join() === "/console/nodes,/console/events", links().map((a) => a.href).join());
   check("the current section is marked", links()[0].getAttribute("aria-current") === "page" && !links()[1].hasAttribute("aria-current"));
 
   // A computer-width window: a sidebar, no menu button.
@@ -84,7 +93,27 @@ try {
 
   // A write carries the CSRF header (the fake API refuses it otherwise).
   app.open("drain/n1");
-  await until("a POST carries the write headers", () => text().includes("200 drained"), text);
+  await until("a POST carries the write headers", () => text().includes('200 "drained"'), text);
+
+  // A body that is not JSON, or too large, never reaches the engine.
+  app.open("show/plain");
+  await until("a non-JSON body is refused", () => errors.some((e) => e.code === "content-type"), () => JSON.stringify(errors));
+  app.open("show/huge");
+  await until("a body over the cap is refused", () => errors.some((e) => e.code === "too-large"), () => JSON.stringify(errors));
+  check("refused bodies reach the engine as no answer", !text().includes("login page") && !text().includes("xxxx"), text);
+
+  // A poll: 429 with Retry-After 3, then 401, which stops it (the server
+  // counts the requests).
+  app.open("busy");
+  await until("the poll page", () => text().includes("Polling."), text);
+  await sleep(6000);
+
+  // Hostile routes, from code or from the URL, are refused before the engine.
+  const before = errors.length;
+  app.open("/evil.example/x");
+  app.open("..%2f");
+  check("hostile routes are refused", errors.slice(before).filter((e) => e.code === "route").length === 2, JSON.stringify(errors));
+  errors.length = 0;
 
   // Activating a row (Enter on the table) navigates to the node.
   app.open("nodes");

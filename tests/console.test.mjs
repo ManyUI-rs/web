@@ -13,6 +13,7 @@ test("a console engine in a page, on a computer and a phone", async (t) => {
     return;
   }
   const seen = [];
+  const busy = [];
   const api = async (request, response, url) => {
     if (!url.pathname.startsWith("/api/")) return false;
     seen.push(`${request.method} ${url.pathname}${url.search}`);
@@ -24,10 +25,24 @@ test("a console engine in a page, on a computer and a phone", async (t) => {
     if (url.pathname === "/api/events") return json(401, { error: "sign in" }), true;
     if (url.pathname === "/api/drain") {
       if (request.method !== "POST" || request.headers["x-test-csrf"] !== "1") return json(403, "no"), true;
-      response.writeHead(200, { "content-type": "text/plain" });
-      response.end("drained");
+      return json(200, JSON.stringify("drained")), true;
+    }
+    // Refused by the host: not JSON, and over the body cap.
+    if (url.pathname === "/api/plain") {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end("<p>a login page</p>");
       return true;
     }
+    if (url.pathname === "/api/busy") {
+      busy.push(Date.now());
+      if (busy.length === 1) {
+        response.writeHead(429, { "content-type": "application/json", "retry-after": "3" });
+        response.end("{}");
+        return true;
+      }
+      return json(401, { error: "sign in" }), true;
+    }
+    if (url.pathname === "/api/huge") return json(200, "x".repeat(70000)), true;
     if (url.pathname === "/api/watch") {
       if (url.searchParams.get("since") !== "0") {
         // Resumed: nothing new; 204 stops the stream.
@@ -35,7 +50,8 @@ test("a console engine in a page, on a computer and a phone", async (t) => {
         return true;
       }
       response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-      response.end('id: 7\ndata: ["n3", "Ready"]\n\n');
+      // As clusterd: a named event, no id, the revision in the data.
+      response.end('event: watch\ndata: {"revision": 7, "node": ["n3", "Ready"]}\n\n: keep-alive\n\n');
       return true;
     }
     return json(404, "none"), true;
@@ -46,10 +62,15 @@ test("a console engine in a page, on a computer and a phone", async (t) => {
     const results = JSON.parse(await run(binary, url, 'document.getElementById("result").textContent'));
     assert.deepEqual(results.failed, [], `passed: ${results.passed.length}`);
     assert.ok(results.passed.length >= 30, `only ${results.passed.length} checks ran`);
-    // The stream resumed from its last event ID, never from the start.
+    // The stream resumed from the revision the engine read, never from the start.
     assert.ok(seen.includes("GET /api/watch?since=0"), seen.join("; "));
     assert.ok(seen.includes("GET /api/watch?since=7"), seen.join("; "));
     assert.ok(seen.includes("POST /api/drain"), seen.join("; "));
+    // A poll waits as Retry-After says after a 429, and stops on 401.
+    assert.equal(busy.length, 2, `polled ${busy.length} times`);
+    assert.ok(busy[1] - busy[0] >= 2900, `polled again after ${busy[1] - busy[0]} ms`);
+    // Hostile routes and paths never reach the server.
+    assert.ok(!seen.some((line) => line.includes("evil") || line.includes("..")), seen.join("; "));
   } finally {
     server.close();
   }

@@ -20,25 +20,44 @@ export const CONSOLE_LABELS: ConsoleLabels;
 export function checkPath(path: string): boolean;
 /** `path` under `base`, kept to this origin and the base's prefix, or null. */
 export function apiUrl(base: string, path: string, query?: [string, string][]): URL | null;
+/**
+ * Whether `route` may be used (MUI-040), as manyui-app's Route: relative
+ * (no leading "/"), no dot segment or encoded separator in its path, no
+ * control, bidirectional character, raw space, backslash or "#".
+ */
+export function checkRoute(route: string): boolean;
+/** `route` under `consoleBase`, on this origin, or null. */
+export function routeUrl(consoleBase: string, route: string): URL | null;
+/** The default largest response body: 4 MiB. */
+export const MAX_BODY_BYTES: number;
 
 export interface ConsoleOptions {
   /** The `web` module from `init`. */
   manyui: ManyUI;
   /** The product engine's .wasm, built with `manyui_app::export_engine!`. */
   engine: string | URL | Response | BufferSource | WebAssembly.Module;
-  /** The product API's base on this origin; default "/". */
+  /** The product API's base on this origin; default "/". Bases start and end with "/". */
   apiBase?: string;
   /** The URL path routes live under; default "/". */
   consoleBase?: string;
-  /** Where hand-offs go on this origin; default "/". */
+  /**
+   * Where hand-offs go on this origin, outside `consoleBase`. Without it,
+   * hand-offs are refused. A hand-off is followed only in answer to an intent.
+   */
   webBase?: string;
-  /** The route when the URL holds none. */
+  /** The route when the URL holds none, or one that is refused. */
   initialRoute?: string;
   /** Headers on every request but GET: the product's CSRF header. */
   writeHeaders?: Record<string, string>;
+  /** The largest response body, in bytes; default MAX_BODY_BYTES. Larger or non-JSON bodies reach the engine as status 0. */
+  maxBodyBytes?: number;
   /** The product answered 401. */
   onSignIn?: () => void;
-  onError?: (error: { code: string }) => void;
+  /**
+   * Codes: "route", "path", "too-large", "content-type", "hand-off",
+   * "engine" (the engine trapped: the console stops), or a manyui-app/1 error.
+   */
+  onError?: (error: { code: string; detail?: string }) => void;
   labels?: Partial<Labels>;
   consoleLabels?: Partial<ConsoleLabels>;
   activateOn?: "double" | "click";

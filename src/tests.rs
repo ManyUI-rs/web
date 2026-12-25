@@ -478,8 +478,10 @@ fn controls_are_drawn_as_core_escapes_them() {
     assert_eq!(answer["ok"], json!(true), "{answer}");
 }
 
-/// A document holding `text` in every public text of every widget kind.
-fn everywhere(text: &str) -> Value {
+/// A document holding `text` in every public text of every widget kind,
+/// but the text entry value, which holds `value`: a value refuses line
+/// breaks.
+fn everywhere(text: &str, value: &str) -> Value {
     json!({
         "version": "manyui-document/1", "screen_id": "all", "title": text,
         "root": {"type": "group", "id": "g", "label": text, "children": [
@@ -518,7 +520,7 @@ fn everywhere(text: &str) -> Value {
              "traits": {"value": 4.2, "unit": "bar", "max": 10}}
         ]},
         "footer": [
-            {"type": "text_entry", "id": "entry", "label": text, "value": text, "caret": 0,
+            {"type": "text_entry", "id": "entry", "label": text, "value": value, "caret": 0,
              "max_length": 63, "enabled": true, "error": text}
         ]
     })
@@ -541,7 +543,10 @@ fn strings(value: &Value, out: &mut Vec<String>) {
 
 #[test]
 fn every_public_text_of_every_widget_is_drawn_escaped() {
-    let given = everywhere("a\u{1B}[2J\u{7}\u{85}\u{2028}b\u{202E}c");
+    let given = everywhere(
+        "a\u{1B}[2J\u{7}\u{85}\u{2028}b\u{202E}c",
+        "a\u{1B}[2J\u{7}b\u{202E}c",
+    );
     let answer = Engine::new().show(&given.to_string());
     assert_eq!(answer["ok"], json!(true), "{answer}");
     let display = &answer["display"];
@@ -565,13 +570,16 @@ fn every_public_text_of_every_widget_is_drawn_escaped() {
         json!(escaped)
     );
     assert_eq!(display["footer"][0]["error"], json!(escaped));
+    let value = "a<ESC>[2J<U+0007>b\u{202E}c";
+    assert_eq!(display["footer"][0]["value"], json!(value));
     // As many texts as given, and nothing else changed.
     let mut before = Vec::new();
     strings(&given, &mut before);
     assert_eq!(before.len(), drawn.len());
-    assert_eq!(display, &everywhere(escaped));
+    assert_eq!(display, &everywhere(escaped, value));
     // The same document without controls answers without a copy.
-    let answer = Engine::new().show(&everywhere("a\u{202E}b \u{5D0}").to_string());
+    let plain = "a\u{202E}b \u{5D0}";
+    let answer = Engine::new().show(&everywhere(plain, plain).to_string());
     assert_eq!(answer["ok"], json!(true), "{answer}");
     assert!(answer.get("display").is_none(), "{answer}");
 }

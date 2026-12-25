@@ -303,23 +303,26 @@ try {
   check("then the host's document is drawn", named() !== field2 && named().textContent === "a<U+0007>bz", named().textContent);
   check("the field keeps the focus after a composition", document.activeElement === named());
   check("and the caret, at the document's", caretAt() === 11, String(caretAt()));
-  // A phone's keyboard recomposes a committed word the caret entered: its
-  // committed text is the whole word, which replaces the word, never
-  // inserted again (ClusterConsole's review).
-  entry.render(form(8, "node one", 8));
+  // A phone's keyboard recomposes a committed word the caret entered, and
+  // corrects it: its committed text is the whole word, "nide" becoming
+  // "node". What changed replaces what it changed, never the word inserted
+  // again (ClusterConsole's review). Another screen, so that nothing is in
+  // flight from the presses above.
+  entry.render({ ...form(8, "nide one", 8), screen_id: "rename" });
   await frames();
   const field3 = named();
   const before = edits.length;
   field3.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   const word = field3.querySelector("bdi").firstChild;
-  word.replaceData(0, 4, "nodes");
-  field3.dispatchEvent(new CompositionEvent("compositionend", { data: "nodes", bubbles: true }));
-  const replaced = edits.slice(before).map((event) => JSON.stringify(event.edit));
+  word.replaceData(0, 4, "node");
+  field3.dispatchEvent(new CompositionEvent("compositionend", { data: "node", bubbles: true }));
+  const recomposed = edits.slice(before);
+  const replaced = recomposed.map((event) => JSON.stringify(event.edit));
   check("a recomposed word is replaced", JSON.stringify(replaced) === JSON.stringify([
-    '{"caret":{"to":4}}', '"backspace"', '"backspace"', '"backspace"', '"backspace"', '{"insert":"nodes"}',
+    '{"caret":{"to":2}}', '"backspace"', '{"insert":"o"}',
   ]), JSON.stringify(replaced));
-  check("each on the revision drawn", edits.slice(before).every((event) => event.revision === 8), last());
-  check("the field shows the host's value only", named().textContent === "node one", named().textContent);
+  check("each on the revision drawn", recomposed.length > 0 && recomposed.every((event) => event.revision === 8), last());
+  check("the field shows the host's value only", named().textContent === "nide one", named().textContent);
   // A word recomposed unchanged (the caret only put in it) gives nothing.
   entry.render(form(9, "nodes one", 9));
   await frames();

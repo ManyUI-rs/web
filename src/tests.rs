@@ -595,7 +595,8 @@ fn a_recomposed_word_is_replaced_never_inserted_again() {
     engine.show(&form(Some(1), "node one"));
     let answer = recompose(&mut engine, 0, 4, "nodes");
     let mut expected = vec![edited(Some(1), "host", json!({"caret": {"to": 4}}))];
-    expected.extend(std::iter::repeat_n(edited(Some(1), "host", json!("backspace")), 4));
+    let backspace = edited(Some(1), "host", json!("backspace"));
+    expected.extend(std::iter::repeat_n(backspace, 4));
     expected.push(edited(Some(1), "host", json!({"insert": "nodes"})));
     assert_eq!(answer["events"], json!(expected));
     assert_eq!(answer["event"], Value::Null);

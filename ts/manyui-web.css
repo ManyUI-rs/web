@@ -294,7 +294,7 @@
   white-space: nowrap;
 }
 
-/* A console (js/app.js): the same view on a phone and a computer, by
+/* A console (ts/app.ts): the same view on a phone and a computer, by
    width class (MUI-044). Compact: the navigation is behind the menu button
    and overlays the view. Medium: a narrow rail. Expanded: a sidebar.
    Every target is at least 44 CSS px; nothing depends on hover. */

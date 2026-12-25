@@ -1,9 +1,10 @@
-// Run after `cargo build --release --target wasm32-unknown-unknown`:
+// Run after `cargo build --release --target wasm32-unknown-unknown` and
+// `sh scripts/build-ts.sh` (the module is the built dist/js/engine.js):
 // node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { init } from "../js/engine.js";
+import { init } from "../dist/js/engine.js";
 
 const wasm = new URL(
   "../target/wasm32-unknown-unknown/release/manyui_web.wasm",

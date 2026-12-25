@@ -28,13 +28,16 @@ const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src
  * Serve the repository with a strict CSP. `api(request, response, url)`,
  * if given, answers first and returns true when it did; `fallback` maps a
  * path prefix to the file served under it (a single-page app's routes).
+ * `/js/` is the built page code, `dist/js/` (scripts/build-ts.sh), as a
+ * host serves the package's files.
  */
 export function serve(api = null, fallback = {}) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://x");
     if (api && (await api(request, response, url))) return;
     const prefix = Object.keys(fallback).find((start) => url.pathname.startsWith(start));
-    const file = prefix ? fallback[prefix] : decodeURIComponent(url.pathname);
+    const asked = prefix ? fallback[prefix] : decodeURIComponent(url.pathname);
+    const file = asked.startsWith("/js/") ? `/dist${asked}` : asked;
     const path = normalize(join(root, file));
     if (!path.startsWith(root)) {
       response.writeHead(403).end();

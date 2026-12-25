@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+//
+// The declarations only, into dist/js (scripts/build-ts.sh). They are
+// generated from ts/, never written by hand (MUI-036). A separate file,
+// since tsc refuses noEmit together with emitDeclarationOnly.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true
+  }
+}

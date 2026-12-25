@@ -1,0 +1,7 @@
+{
+  "nixpkgs": {
+    "url": "https://github.com/NixOS/nixpkgs/archive/c6886d43ba48ee635b6fdd0959ce725b4d72efd2.tar.gz",
+    "rev": "c6886d43ba48ee635b6fdd0959ce725b4d72efd2",
+    "sha256": "1wqbzha60vnjwjb7vm71gv7bdp5cy9qp8kx2fsgdywxndlxcr5nw"
+  }
+}

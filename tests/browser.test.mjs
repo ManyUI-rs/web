@@ -1,6 +1,7 @@
 // Runs tests/browser in headless Chromium driven over the DevTools
 // protocol, served by node with a strict CSP (MUI-036); no dependency.
-// Needs the release .wasm and a Chromium headless shell:
+// Needs the built page code (sh scripts/build-ts.sh), the release .wasm
+// and a Chromium headless shell:
 // CHROME=/path/to/chrome-headless-shell, else Playwright's cache is tried.
 import { test } from "node:test";
 import assert from "node:assert/strict";

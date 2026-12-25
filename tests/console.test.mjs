@@ -1,5 +1,7 @@
-// The console host (js/app.js) with the demo engine, in headless Chromium,
-// against a fake API on the same origin. Needs both release .wasm files:
+// The console host (ts/app.ts, built to dist/js/app.js) with the demo
+// engine, in headless Chromium, against a fake API on the same origin.
+// Needs the built page code and both release .wasm files:
+//   sh scripts/build-ts.sh
 //   cargo build --release --target wasm32-unknown-unknown
 //   (cd tests/demo-engine && cargo build --release --target wasm32-unknown-unknown)
 import { test } from "node:test";

@@ -74,14 +74,24 @@ try {
   const grid = host.querySelector('table[role="grid"]');
   check("table as grid", grid && grid.querySelector("th[aria-sort]")?.getAttribute("aria-sort") === "descending");
 
-  // A click selects; Enter before the draw does nothing; after, activates.
+  // A click selects; Enter before the draw waits for it, then activates
+  // what was drawn (MUI-029), never dropped.
   host.querySelector('g[data-item="/home/b"] rect').dispatchEvent(new MouseEvent("click", { bubbles: true }));
   check("click selects", intents.at(-1)?.action?.type === "select" && intents.at(-1).action.item === "/home/b", JSON.stringify(intents));
   const enter = () => host.querySelector('[data-widget="map"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  const before = intents.length;
+  const early = intents.length;
   enter();
-  check("no activation before drawn", intents.length === before);
+  check("no activation before drawn", intents.length === early);
   await frames();
+  check("an early Enter activates once drawn", intents.length === early + 1 && intents.at(-1)?.action?.type === "activate" && intents.at(-1).action.item === "/home/b", JSON.stringify(intents.slice(early)));
+  // An early Enter followed by another move activates nothing.
+  host.querySelector('[data-widget="map"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  enter();
+  host.querySelector('[data-widget="map"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  const moved = intents.length;
+  await frames();
+  check("an early Enter is dropped by a later move", intents.length === moved, JSON.stringify(intents.slice(moved)));
+  const before = intents.length;
   // Neither an input method's Enter nor a held one activates.
   const map2 = host.querySelector('[data-widget="map"]');
   map2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));

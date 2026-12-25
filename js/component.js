@@ -243,6 +243,20 @@ class Component {
     }
   }
 
+  /**
+   * Enter on a list or tiles: it acts on the focused item, waiting for it
+   * to be drawn when a key moved it and the drawing is not painted yet
+   * (MUI-029). A new document, or another move, drops it.
+   */
+  #activateKey(widget) {
+    const item = this.#focus[widget];
+    if (this.#frame && item !== undefined) {
+      this.#pending = { widget, item };
+    } else {
+      this.#call({ op: "key", widget, key: "activate" });
+    }
+  }
+
   #draw() {
     const doc = this.#document;
     // Keep keyboard focus on the same widget, and the same part of it (a
@@ -558,6 +572,10 @@ class Component {
       if (!key) return;
       event.preventDefault();
       const row = box.querySelector("tbody tr");
+      if (key === "activate") {
+        this.#activateKey(widget.id);
+        return;
+      }
       const page = row ? Math.max(1, Math.floor(box.clientHeight / row.offsetHeight) - 1) : 1;
       this.#call({ op: "key", widget: widget.id, key, page });
     });
@@ -886,6 +904,10 @@ class Component {
       const key = tileKey(event);
       if (!key) return;
       event.preventDefault();
+      if (key === "activate") {
+        this.#activateKey(widget.id);
+        return;
+      }
       this.#call({ op: "key", widget: widget.id, key });
     });
     return box;

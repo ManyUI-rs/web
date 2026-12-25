@@ -1,0 +1,7 @@
+# ManyUI-rs web: packages
+
+Prebuilt packages of the web adapter (MUI-036), one directory per source revision, built by `scripts/package.sh` on a clean checkout of `main`. Each directory's `MANIFEST.md` gives the source revisions, the rustc version, the compressed sizes and a SHA-256 per file. Copy a directory, serve it from your own origin, and check it against its manifest. MIT; see each directory's `LICENSE`.
+
+| Package | web | manyui-core, manyui-json |
+|---|---|---|
+| [manyui-web-ef507866ccdc](manyui-web-ef507866ccdc/MANIFEST.md) | `ef507866ccdc` | `c61a68e61469` |

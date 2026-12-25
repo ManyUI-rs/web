@@ -23,7 +23,7 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
   - `engine()` gives one engine per component, with `show`, `call` and `drop`.
 
 - `js/component.js`, `js/component.d.ts` and `js/manyui-web.css`: the component.
-  - `mount(element, {manyui, onIntent, onSize, onError, labels, activateOn, externalOrigins})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
+  - `mount(element, {manyui, onIntent, onSize, onError, labels, activateOn, externalOrigins, showTitle})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
   - Tiles are drawn in SVG, with tones from `--manyui-tone-*` and the selection outlined and dashed. Their equivalent is an ARIA grid or treegrid; the fallback is the drawing's description and the selection is announced. A selection whose label is not drawn whole is named below the tiles.
   - It draws every widget of `manyui-document/1`, with the text `manyui-core` gives the terminal renderers, from the host's `labels` (the separator, the tone words, the untrusted mark, as `Labels`):
     - text, muted text, warnings, fields, checks, steps, elapsed times, progress and choices;

@@ -210,6 +210,16 @@ try {
   check("a click with Ctrl only selects", opened.slice(beforeCtrl).map((e) => e.action.type).join() === "select", JSON.stringify(opened.slice(beforeCtrl)));
   singleTree.unmount();
 
+  // A hidden title is still there for screen readers.
+  const untitled = mount(host, { manyui, showTitle: false });
+  untitled.render(doc(1));
+  const heading = host.querySelector(".manyui-title");
+  check("showTitle: false hides the title visually", heading?.textContent === "Disk usage" && heading.classList.contains("manyui-hidden") && heading.getBoundingClientRect().width <= 1);
+  untitled.unmount();
+  let refusedOption = false;
+  try { mount(host, { manyui, showTitle: "no" }); } catch { refusedOption = true; }
+  check("showTitle must be a boolean", refusedOption && host.children.length === 0);
+
   // StrictMode: mount, unmount, mount again.
   const again = mount(host, { manyui });
   again.unmount();

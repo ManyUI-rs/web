@@ -1,0 +1,84 @@
+import type { Event, ManyUI, Refusal } from "./engine.js";
+
+export interface Size {
+  /** The element's size, in CSS pixels. */
+  width: number;
+  height: number;
+  devicePixelRatio: number;
+  /** The size a tiles widget gets: lay tiles out for it (MUI-037). */
+  tiles: { width: number; height: number };
+}
+
+export interface Labels {
+  warning: string;
+  unknown: string;
+  notProvided: string;
+  check: Record<"passed" | "failed" | "skipped" | "pending", string>;
+  step: Record<"started" | "done" | "failed", string>;
+  equivalent: string;
+  /** As manyui-core's `Labels` (MUI-046 to MUI-049). */
+  separator: string;
+  caution: string;
+  critical: string;
+  untrusted: string;
+  unavailable: string;
+  maskedField: string;
+  firstOfTwo: string;
+  confirmation: string;
+  empty: string;
+  character: string;
+  characters: string;
+  /** The accessible names of a pager's `<` and `>`. */
+  previousPage: string;
+  nextPage: string;
+}
+
+export const LABELS: Labels;
+
+export interface Options {
+  /** The module returned by `init`. */
+  manyui: ManyUI;
+  /** Every event, to check against the document shown and decide on. */
+  onIntent?: (event: Event) => void;
+  /** When mounted and on every resize. */
+  onSize?: (size: Size) => void;
+  /** Why a document was refused: nothing is drawn. */
+  onError?: (refusal: Refusal) => void;
+  labels?: Partial<Labels>;
+  /**
+   * How a pointer opens a tile or a tree or table row: "double" (the
+   * default) selects on a click and activates on a double click; "click"
+   * activates on a single click, once the selection is drawn (MUI-034).
+   * A click with Ctrl, Shift, Alt or Meta only selects, and a click on a
+   * tree row's expander only selects and toggles.
+   */
+  activateOn?: "double" | "click";
+  /**
+   * Origins, such as "https://docs.example", whose external links open in
+   * a new tab (MUI-040, MUI-046). Any other external link is shown as text
+   * only. None by default.
+   */
+  externalOrigins?: Iterable<string>;
+  /**
+   * Whether the document's title is shown (the default). When false, it is
+   * hidden visually and kept for screen readers, for a host whose own
+   * heading already names the panel.
+   */
+  showTitle?: boolean;
+  /**
+   * "normal" (the default) or "compact": tighter tree and table rows, a
+   * smaller indent and a tinted focused row, for a narrow side panel.
+   */
+  density?: "normal" | "compact";
+}
+
+export interface Component {
+  /** Draw a document, for instance each revision; false if refused. */
+  render(document: string | object): boolean;
+  /** The size a tiles widget gets, in CSS pixels. */
+  tilesSize(): { width: number; height: number };
+  /** Remove everything; idempotent, so StrictMode can mount twice. */
+  unmount(): void;
+}
+
+export function mount(element: HTMLElement, options: Options): Component;

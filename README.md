@@ -7,3 +7,4 @@ Prebuilt packages of the web adapter (MUI-036), one directory per source revisio
 | [manyui-web-ef507866ccdc](manyui-web-ef507866ccdc/MANIFEST.md) | `ef507866ccdc` | `c61a68e61469` |
 | [manyui-web-962e063fba18](manyui-web-962e063fba18/MANIFEST.md) | `962e063fba18` | `ebb59d91b0ab` |
 | [manyui-web-2b3acad76a4d](manyui-web-2b3acad76a4d/MANIFEST.md) | `2b3acad76a4d` | `ebb59d91b0ab` |
+| [manyui-web-7b15015dd735](manyui-web-7b15015dd735/MANIFEST.md) | `7b15015dd735` | `ebb59d91b0ab` |

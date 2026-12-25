@@ -1,0 +1,402 @@
+/* The ManyUI `web` component. Hosts set the tones and may override any
+   rule; colour is never the only cue (MUI-030). Defaults are the Tableau 10
+   palette plus two, on a white page. */
+.manyui {
+  --manyui-tone-category-0: #4e79a7;
+  --manyui-tone-category-1: #59a14f;
+  --manyui-tone-category-2: #76b7b2;
+  --manyui-tone-category-3: #b07aa1;
+  --manyui-tone-category-4: #edc948;
+  --manyui-tone-category-5: #9c755f;
+  --manyui-tone-category-6: #f28e2b;
+  --manyui-tone-category-7: #ff9da7;
+  --manyui-tone-category-8: #bab0ac;
+  --manyui-tone-category-9: #8cd17d;
+  --manyui-tone-category-10: #a0cbe8;
+  --manyui-tone-category-11: #d4a6c8;
+  --manyui-tone-neutral: #79706e;
+  --manyui-tone-warning: #e15759;
+  /* Status tones (MUI-046), as marks at least 3:1 on white; their word
+     says caution and critical without colour. */
+  --manyui-tone-positive: #2e7d32;
+  --manyui-tone-caution: #a15c00;
+  --manyui-tone-critical: var(--manyui-tone-warning);
+  font: inherit;
+  color: inherit;
+}
+
+.manyui-tiles {
+  position: relative;
+  width: 100%;
+  height: var(--manyui-tiles-height, 24rem);
+  touch-action: manipulation;
+  overflow: hidden;
+}
+
+.manyui-probe {
+  position: relative;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.manyui-probe > .manyui-tiles {
+  position: absolute;
+  inset-inline-start: 0;
+}
+
+.manyui-tiles svg {
+  display: block;
+}
+
+.manyui-file {
+  stroke: var(--manyui-tile-separator, #fff);
+  stroke-width: 1;
+}
+
+.manyui-frame {
+  fill: var(--manyui-frame-fill, #f4f4f4);
+  stroke-width: 1;
+}
+
+/* Each text of the document is its own bidirectional isolate, in the
+   direction of its first strong character (MUI-057, UT-10). */
+.manyui bdi {
+  unicode-bidi: isolate;
+}
+
+/* A tile's label is alone in its SVG text: there, the first strong
+   character gives its direction. */
+.manyui-label {
+  unicode-bidi: plaintext;
+  font: 12px sans-serif;
+  fill: var(--manyui-tile-text, #000);
+  stroke: var(--manyui-tile-halo, rgb(255 255 255 / 0.7));
+  stroke-width: 3px;
+  paint-order: stroke;
+  pointer-events: none;
+}
+
+.manyui-selected {
+  fill: none;
+  stroke: var(--manyui-selection, #000);
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+.manyui-selected-inner {
+  fill: none;
+  stroke: var(--manyui-selection-inner, #fff);
+  stroke-width: 1;
+  stroke-dasharray: 4 2;
+  pointer-events: none;
+}
+
+.manyui-tile-name {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0.25em 0.5em;
+  background: var(--manyui-name-background, rgb(255 255 255 / 0.9));
+  overflow-wrap: anywhere;
+}
+
+.manyui-list {
+  max-height: var(--manyui-list-height, 24rem);
+  overflow: auto;
+}
+
+.manyui-list table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.manyui-list th,
+.manyui-list td {
+  padding: 0.1em 0.5em;
+  white-space: pre;
+}
+
+.manyui-start { text-align: start; }
+.manyui-end { text-align: end; font-variant-numeric: tabular-nums; }
+
+.manyui-focused {
+  outline: 2px solid var(--manyui-selection, #000);
+  outline-offset: -2px;
+  font-weight: bold;
+}
+
+.manyui-list:focus-visible,
+.manyui-tiles:focus-visible {
+  outline: 3px solid var(--manyui-focus-ring, Highlight);
+}
+
+.manyui-expander[data-expanded] { cursor: pointer; }
+
+/* Compact density (`density: "compact"`), for a narrow side panel: tighter
+   rows, a smaller indent, the focused row tinted rather than outlined (it
+   stays bold, so colour is not the only cue, MUI-030), and the focus ring
+   only for the keyboard. */
+.manyui[data-density="compact"] { --manyui-indent: 0.75em; }
+
+.manyui[data-density="compact"] .manyui-list th,
+.manyui[data-density="compact"] .manyui-list td {
+  padding: 0.15rem 0.4rem;
+  font-size: inherit;
+  line-height: 1.3;
+}
+
+.manyui[data-density="compact"] .manyui-list tr { height: 1.6em; }
+
+.manyui[data-density="compact"] .manyui-focused {
+  outline: none;
+  background: color-mix(in srgb, var(--manyui-selection, #000) 15%, transparent);
+}
+
+/* Forced colours drop the tint: the outline comes back. */
+@media (forced-colors: active) {
+  .manyui[data-density="compact"] .manyui-focused { outline: 2px solid Highlight; }
+}
+
+.manyui[data-density="compact"] .manyui-list:focus-visible {
+  outline: 2px solid var(--manyui-focus-ring, Highlight);
+  outline-offset: -2px;
+}
+
+.manyui[data-density="compact"] .manyui-expander {
+  display: inline-block;
+  width: 1em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.manyui-muted { opacity: 0.75; }
+.manyui-warning strong { color: var(--manyui-tone-warning); }
+
+/* Console widgets (MUI-046). Every target is at least 44 CSS px. */
+.manyui-link,
+.manyui-option,
+.manyui-page {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.manyui-link {
+  color: var(--manyui-link, LinkText);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.manyui-link:focus-visible,
+.manyui-option:focus-visible,
+.manyui-page:focus-visible {
+  outline: 3px solid var(--manyui-focus-ring, Highlight);
+}
+
+.manyui-link-target { overflow-wrap: anywhere; }
+
+.manyui-status {
+  --manyui-status-tone: var(--manyui-tone-neutral);
+  padding-inline-start: 0.5em;
+  border-inline-start: 0.5em solid var(--manyui-status-tone);
+}
+
+.manyui-status-positive { --manyui-status-tone: var(--manyui-tone-positive); }
+.manyui-status-caution { --manyui-status-tone: var(--manyui-tone-caution); }
+/* Drawn like a warning. */
+.manyui-status-critical {
+  --manyui-status-tone: var(--manyui-tone-critical);
+  font-weight: bold;
+}
+
+.manyui-filter,
+.manyui-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 1em;
+}
+
+.manyui-option[aria-pressed="true"] { font-weight: bold; }
+
+/* Untrusted text (MUI-043): apart, labelled and dashed, never styled as
+   the product's own text. */
+.manyui-untrusted {
+  margin: 0.5em 0;
+  padding: 0.25em 0.75em;
+  border: 2px dashed var(--manyui-untrusted-border, currentColor);
+  background: var(--manyui-untrusted-background, rgb(0 0 0 / 0.04));
+}
+
+.manyui-untrusted-label { margin: 0 0 0.25em; font-size: inherit; }
+
+.manyui-untrusted-line {
+  margin: 0;
+  font-family: monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.manyui-untrusted-header { font-style: italic; }
+
+.manyui-untrusted-cell {
+  font-family: monospace;
+  font-style: italic;
+  background: var(--manyui-untrusted-background, rgb(0 0 0 / 0.04));
+}
+
+/* A secret entry and a text entry (MUI-047, MUI-048). */
+.manyui-secret { font-family: monospace; overflow-wrap: anywhere; }
+
+.manyui-entry { margin: 0.5em 0; }
+.manyui-entry-label { display: block; }
+
+.manyui-entry-field {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  min-width: min(12em, 100%);
+  box-sizing: border-box;
+  padding: 0 0.5em;
+  border: 1px solid currentColor;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.manyui-disabled .manyui-entry-field { border-style: dashed; opacity: 0.75; }
+
+/* A bar at the caret, in the text colour; it does not blink. */
+.manyui-caret {
+  display: inline-block;
+  flex: none;
+  width: 2px;
+  height: 1.2em;
+  margin-inline: -1px;
+  background: currentColor;
+}
+
+.manyui-entry-error { margin: 0.25em 0 0; }
+
+.manyui-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A console (js/app.js): the same view on a phone and a computer, by
+   width class (MUI-044). Compact: the navigation is behind the menu button
+   and overlays the view. Medium: a narrow rail. Expanded: a sidebar.
+   Every target is at least 44 CSS px; nothing depends on hover. */
+.manyui-console {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "bar" "main";
+  min-height: 100%;
+  position: relative;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+
+.manyui-console-bar { grid-area: bar; display: none; }
+
+.manyui-console-menu,
+.manyui-console-link {
+  min-width: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.manyui-console-menu {
+  padding: 0 1rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.manyui-console-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.manyui-console-link {
+  display: flex;
+  align-items: center;
+  padding: 0 1rem;
+  color: inherit;
+  text-decoration: none;
+  border-inline-start: 4px solid transparent;
+}
+
+.manyui-console-link[aria-current="page"] {
+  font-weight: 700;
+  border-inline-start-color: currentColor;
+}
+
+.manyui-console-link:focus-visible,
+.manyui-console-menu:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: -3px;
+}
+
+.manyui-console-main {
+  grid-area: main;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A wide table scrolls inside itself, never the page (WCAG 1.4.10). */
+.manyui-console-main .manyui-list { overflow-x: auto; }
+
+.manyui-console-notice {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem;
+  border-inline-start: 4px solid currentColor;
+}
+
+.manyui-console[data-width="compact"] .manyui-console-bar {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.manyui-console[data-width="compact"] .manyui-console-nav { display: none; }
+
+.manyui-console[data-width="compact"].manyui-console-open .manyui-console-nav {
+  display: block;
+  position: absolute;
+  inset: 44px 0 auto 0;
+  z-index: 1;
+  max-height: calc(100% - 44px);
+  overflow-y: auto;
+  background: Canvas;
+  color: CanvasText;
+  border-bottom: 1px solid currentColor;
+}
+
+.manyui-console[data-width="medium"],
+.manyui-console[data-width="expanded"] {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "nav main";
+  column-gap: 1rem;
+}
+
+.manyui-console[data-width="medium"] .manyui-console-nav,
+.manyui-console[data-width="expanded"] .manyui-console-nav { grid-area: nav; }
+
+.manyui-console[data-width="medium"] .manyui-console-nav { max-width: 10rem; }
+.manyui-console[data-width="expanded"] .manyui-console-nav { min-width: 12rem; }

@@ -11,7 +11,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "manyui-core"
 version = "0.1.0"
-source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=1e75f884d8f5273303273149565cecc734953528#1e75f884d8f5273303273149565cecc734953528"
+source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=ebb59d91b0ab3d66ae9f3dfce0bd0bab42a13c24#ebb59d91b0ab3d66ae9f3dfce0bd0bab42a13c24"
 dependencies = [
  "unicode-bidi",
  "unicode-segmentation",
@@ -21,7 +21,7 @@ dependencies = [
 [[package]]
 name = "manyui-json"
 version = "0.1.0"
-source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=1e75f884d8f5273303273149565cecc734953528#1e75f884d8f5273303273149565cecc734953528"
+source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=ebb59d91b0ab3d66ae9f3dfce0bd0bab42a13c24#ebb59d91b0ab3d66ae9f3dfce0bd0bab42a13c24"
 dependencies = [
  "manyui-core",
  "serde",

@@ -157,6 +157,7 @@ try {
     secret?.firstChild.textContent);
   check("secret spoken", secret?.querySelector(".manyui-hidden")?.textContent === "Passphrase, 1 of 2, masked field, 3 characters");
   check("secret not live", !secret.closest("[aria-live]"));
+  check("a secret entry is never editable", !secret.isContentEditable && !secret.querySelector("[contenteditable]"));
 
   // A text entry: label, the host's value, error; editing it is below.
   const field = $('[data-widget="host"]');
@@ -210,7 +211,7 @@ try {
   const edits = [];
   const entry = mount(host, { manyui, onIntent: (event) => edits.push(event), onError: (error) => errors.push(error) });
   const form = (revision, value, caret = Array.from(value).length) => ({
-    version: "manyui-document/1", screen_id: "form", title: "Host", revision,
+    version: "manyui-document/1", screen_id: "form", title: "Host", revision, ok: true,
     root: {
       type: "group", id: "g", label: "",
       children: [
@@ -226,12 +227,22 @@ try {
   check("form render", entry.render(form(1, "ab")), JSON.stringify(errors.at(-1)));
   await frames();
   named().focus();
+  // The caret is the browser's, at the document's caret, in scalar values.
+  const caretAt = () => {
+    const selection = document.getSelection();
+    const text = named().querySelector("bdi")?.firstChild;
+    return selection?.anchorNode === text ? Array.from(text.data.slice(0, selection.anchorOffset)).length : null;
+  };
+  check("the caret is at the document's on focus", caretAt() === 2, String(caretAt()));
+  check("Enter's key says go on a screen marked OK", named().getAttribute("enterkeyhint") === "go");
+  check("a text keyboard", named().getAttribute("inputmode") === "text");
   check("typing is cancelled", !typed("c"));
   check("typing gives one insert", edits.length === 1 && edits[0].type === "entry" && edits[0].widget === "name"
     && edits[0].revision === 1 && JSON.stringify(edits[0].edit) === '{"insert":"c"}', JSON.stringify(edits));
   check("nothing typed is drawn", named().textContent === "ab", named().textContent);
   check("the host's document draws it", entry.render(form(2, "abc")) && named().textContent === "abc");
   check("focus stays in the entry", document.activeElement === named());
+  check("the caret follows the document's after a draw", caretAt() === 3, String(caretAt()));
   check("Backspace is cancelled", !press("Backspace"));
   check("Backspace gives a delete back", edits.length === 2 && edits.at(-1).edit === "backspace", last());
   press("ArrowLeft");
@@ -284,9 +295,50 @@ try {
   entry.render(form(7, "a\u0007bz"));
   check("drawing waits for the composition", named() === field2 && field2.textContent === "a<U+0007>b", named().textContent);
   const composed = edits.length;
+  // The platform draws the composed text at the caret, as
+  // insertCompositionText does, then commits it.
+  field2.querySelector("bdi").firstChild.appendData("日本");
   field2.dispatchEvent(new CompositionEvent("compositionend", { data: "日本", bubbles: true }));
   check("a composition commits one insert", edits.length === composed + 1 && JSON.stringify(edits.at(-1).edit) === '{"insert":"日本"}', last());
   check("then the host's document is drawn", named() !== field2 && named().textContent === "a<U+0007>bz", named().textContent);
+  check("the field keeps the focus after a composition", document.activeElement === named());
+  check("and the caret, at the document's", caretAt() === 11, String(caretAt()));
+  // A phone's keyboard recomposes a committed word the caret entered: its
+  // committed text is the whole word, which replaces the word, never
+  // inserted again (ClusterConsole's review).
+  entry.render(form(8, "node one", 8));
+  await frames();
+  const field3 = named();
+  const before = edits.length;
+  field3.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  const word = field3.querySelector("bdi").firstChild;
+  word.replaceData(0, 4, "nodes");
+  field3.dispatchEvent(new CompositionEvent("compositionend", { data: "nodes", bubbles: true }));
+  const replaced = edits.slice(before).map((event) => JSON.stringify(event.edit));
+  check("a recomposed word is replaced", JSON.stringify(replaced) === JSON.stringify([
+    '{"caret":{"to":4}}', '"backspace"', '"backspace"', '"backspace"', '"backspace"', '{"insert":"nodes"}',
+  ]), JSON.stringify(replaced));
+  check("each on the revision drawn", edits.slice(before).every((event) => event.revision === 8), last());
+  check("the field shows the host's value only", named().textContent === "node one", named().textContent);
+  // A word recomposed unchanged (the caret only put in it) gives nothing.
+  entry.render(form(9, "nodes one", 9));
+  await frames();
+  const field4 = named();
+  const unchanged = edits.length;
+  field4.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  field4.dispatchEvent(new CompositionEvent("compositionend", { data: "nodes", bubbles: true }));
+  check("a word recomposed unchanged gives no edit", edits.length === unchanged, last());
+  // Enter does nothing on a screen not marked OK, whose first choice may
+  // be Power off.
+  const unmarked = { ...form(10, "n1"), screen_id: "power", ok: undefined };
+  unmarked.root.children[1] = { type: "choice", id: "off", label: "Power off", enabled: true };
+  check("an unmarked form renders", entry.render(JSON.parse(JSON.stringify(unmarked))), JSON.stringify(errors.at(-1)));
+  await frames();
+  const quiet = edits.length;
+  press("Enter");
+  await frames();
+  check("Enter never chooses on a screen not marked OK", edits.length === quiet, last());
+  check("Enter's key says done there", named().getAttribute("enterkeyhint") === "done");
   entry.unmount();
 
   // Unicode text in both directions (MUI-057): each text in its own

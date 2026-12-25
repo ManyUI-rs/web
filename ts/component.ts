@@ -265,6 +265,8 @@ interface DrawnDocument {
   revision?: number;
   dir?: string;
   lang?: string;
+  /** Enter answers this screen (MUI-052). */
+  ok?: boolean;
   root: Widget;
   footer?: Widget[];
 }
@@ -329,6 +331,8 @@ class MountedComponent implements Component {
   #mounted = true;
   /** Per collection drawn: move its drawn focus without a full redraw. */
   #refocus = new Map<string, (item: string | null) => void>();
+  /** Per text entry drawn: put the caret at the document's caret. */
+  #carets = new Map<string, () => void>();
 
   // Partial: a script without types may give no options at all.
   constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal" }: Partial<Options> = {}) {
@@ -491,6 +495,10 @@ class MountedComponent implements Component {
     if (answer.event) {
       this.#options.onIntent?.(answer.event);
     }
+    // A recomposition's edits, in order.
+    for (const event of answer.events ?? []) {
+      this.#options.onIntent?.(event);
+    }
     return answer;
   }
 
@@ -543,6 +551,7 @@ class MountedComponent implements Component {
         : null;
     const active = within ? within.dataset.widget : null;
     const part = active && within ? within.dataset.part : undefined;
+    this.#carets.clear();
     const body = document.createElement("div");
     body.className = "manyui-body";
     body.append(this.#widget(doc.root));
@@ -573,6 +582,9 @@ class MountedComponent implements Component {
         this.#root.querySelector<HTMLElement | SVGElement>(`[data-widget="${CSS.escape(active)}"]${same}`) ??
         this.#root.querySelector<HTMLElement | SVGElement>(`[data-widget="${CSS.escape(active)}"]`)
       )?.focus({ preventScroll: true });
+      // The caret too: a browser may fire no focus event on a field it
+      // focuses again, or none at all without a window's focus.
+      this.#carets.get(active)?.();
     }
     for (const row of this.#root.querySelectorAll(".manyui-focused")) {
       row.scrollIntoView({ block: "nearest" });
@@ -1065,12 +1077,18 @@ class MountedComponent implements Component {
     field.setAttribute("aria-readonly", "false");
     field.setAttribute("aria-multiline", "false");
     field.setAttribute("autocapitalize", "off");
+    // Not honoured by every phone keyboard: what it corrects comes as a
+    // recomposition, which the host checks as any edit.
     field.setAttribute("autocorrect", "off");
-    field.setAttribute("enterkeyhint", "done");
-    // The caret counts scalar values, as the string's iterator does; the
-    // DOM counts UTF-16 code units.
-    const caret = Array.from(widget.value).slice(0, widget.caret).join("").length;
-    field.addEventListener("focus", () => {
+    field.setAttribute("inputmode", "text");
+    // The key a phone's keyboard shows for Enter: "go" where Enter answers
+    // the screen (MUI-052), else "done", which only closes the keyboard.
+    field.setAttribute("enterkeyhint", this.#document?.ok === true ? "go" : "done");
+    // The text drawn, by scalar value, as the engine drew it; the caret
+    // counts scalar values, the DOM UTF-16 code units.
+    const drawn = Array.from(widget.value);
+    const caret = drawn.slice(0, widget.caret).join("").length;
+    const place = () => {
       const selection = document.getSelection();
       if (!selection || document.activeElement !== field) return;
       const text = value.firstChild;
@@ -1079,7 +1097,9 @@ class MountedComponent implements Component {
       } else {
         selection.collapse(value, 0);
       }
-    });
+    };
+    this.#carets.set(id, place);
+    field.addEventListener("focus", place);
     // Made on the document drawn: a caret moved to a position is bound to
     // its revision, a relative edit composes on the host's echo.
     const edit = (change: TextEdit) =>
@@ -1163,11 +1183,21 @@ class MountedComponent implements Component {
     field.addEventListener("compositionstart", () => {
       this.#composing = true;
     });
-    field.addEventListener("compositionend", (event) => {
+    field.addEventListener("compositionend", () => {
       this.#composing = false;
       const draws = this.#draws;
-      // Only the committed text is an edit: one insert.
-      if (event.data) edit({ insert: event.data });
+      // Only the committed text is an edit. What the platform left in the
+      // field, against the text drawn, says what it is: text added at the
+      // caret is one insert, which composes on edits in flight; anything
+      // else, such as a phone's keyboard recomposing a committed word the
+      // caret entered, replaces a range of the value, never inserted again.
+      const change = composed(drawn, Array.from(field.textContent ?? ""), widget.caret);
+      if (change?.kind === "insert") {
+        edit({ insert: change.text });
+      } else if (change) {
+        const { from, to, text } = change;
+        this.#call({ op: "recompose", widget: id, from, to, text, revision: this.#drawnRevision });
+      }
       // The composed text was drawn in the field: draw the host's document
       // again, the latest, unless the host's answer was drawn already.
       if (this.#draws === draws) this.#draw();
@@ -1186,6 +1216,7 @@ class MountedComponent implements Component {
       if (text) this.#call({ op: "paste", widget: id, text });
     });
     // Ctrl+C copies the value as drawn: a control as its escape, never raw.
+    // Pasted back, the escape is text: `<U+0007>`, never the control.
     field.addEventListener("copy", (event) => {
       event.preventDefault();
       event.clipboardData?.setData("text/plain", widget.value);
@@ -1197,6 +1228,7 @@ class MountedComponent implements Component {
       if (event.button !== 0 || this.#composing) return;
       event.preventDefault();
       field.focus({ preventScroll: true });
+      place();
       const at = drawnOffset(value, event.clientX, event.clientY);
       if (at !== null) this.#call({ op: "press", widget: id, at, revision: this.#drawnRevision });
     });
@@ -1431,6 +1463,38 @@ function textWidth(): (text: string) => number {
   if (!context) return (text) => text.length * 7;
   context.font = "12px sans-serif";
   return (text) => context.measureText(text).width;
+}
+
+/**
+ * What an input method changed in a text entry: `after`, the field's text
+ * once it committed, against `before`, the text drawn, both by scalar value.
+ * Text added at the drawn caret is an insert; any other change is the drawn
+ * range it replaced and the text put there. Nothing changed: null.
+ */
+function composed(
+  before: string[],
+  after: string[],
+  caret: number,
+): { kind: "insert"; text: string } | { kind: "replace"; from: number; to: number; text: string } | null {
+  const added = after.length - before.length;
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((c, i) => c === b[i]);
+  if (
+    added > 0 &&
+    same(after.slice(0, caret), before.slice(0, caret)) &&
+    same(after.slice(caret + added), before.slice(caret))
+  ) {
+    return { kind: "insert", text: after.slice(caret, caret + added).join("") };
+  }
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (
+    end < before.length - start &&
+    end < after.length - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  ) end++;
+  if (start === before.length && start === after.length) return null;
+  return { kind: "replace", from: start, to: before.length - end, text: after.slice(start, after.length - end).join("") };
 }
 
 /** Whether an input method is composing: its keys are not ours. */

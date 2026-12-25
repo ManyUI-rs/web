@@ -297,10 +297,11 @@ fn a_text_entry_takes_edits_and_nothing_else() {
 }
 
 /// A form at `revision`: the text entry `host` holding `value`, its caret at
-/// the end, a disabled entry, a disabled choice and then OK.
+/// the end, a disabled entry, a disabled choice and then OK; Enter answers
+/// it (MUI-052).
 fn form(revision: Option<u64>, value: &str) -> String {
     let mut document = json!({
-        "version": "manyui-document/1", "screen_id": "form", "title": "Host",
+        "version": "manyui-document/1", "screen_id": "form", "title": "Host", "ok": true,
         "root": {"type": "group", "id": "g", "label": "", "children": [
             {"type": "text_entry", "id": "host", "label": "Host name", "value": value,
              "caret": value.chars().count(), "max_length": 63, "enabled": true},
@@ -556,6 +557,96 @@ fn a_held_request_is_dropped_by_the_next_one_or_another_screen() {
     assert_eq!(engine.show("{}")["ok"], json!(false));
     engine.show(&form(Some(2), "abc"));
     assert_eq!(released(&mut engine), Value::Null);
+}
+
+#[test]
+fn enter_answers_only_a_screen_marked_ok() {
+    // A form whose first enabled choice is Power off, with no OK: Enter in
+    // its field never acts (ClusterConsole's review).
+    let mut engine = Engine::new();
+    let mut document: Value = serde_json::from_str(&form(Some(1), "n1")).unwrap();
+    document.as_object_mut().unwrap().remove("ok");
+    document["root"]["children"][2] =
+        json!({"type": "choice", "id": "off", "label": "Power off", "enabled": true});
+    engine.show(&document.to_string());
+    let answer = call(&mut engine, json!({"op": "enter", "widget": "host"}));
+    assert_eq!(answer["error"]["code"], json!("no-ok"));
+    assert!(answer.get("event").is_none());
+    // The choice itself is still made by a click.
+    let answer = call(&mut engine, json!({"op": "choose", "choice": "off"}));
+    assert_eq!(answer["event"]["choice"], json!("off"));
+}
+
+/// A recomposition of the form's drawn value: `from`..`to` replaced by
+/// `text`, on revision 1.
+fn recompose(engine: &mut Engine, from: u32, to: u32, text: &str) -> Value {
+    call(
+        engine,
+        json!({"op": "recompose", "widget": "host", "from": from, "to": to,
+               "text": text, "revision": 1}),
+    )
+}
+
+#[test]
+fn a_recomposed_word_is_replaced_never_inserted_again() {
+    let mut engine = Engine::new();
+    // "node one", the caret at the end. A phone's keyboard recomposes
+    // "node" into "nodes": the caret to 4, four backspaces, one insert.
+    engine.show(&form(Some(1), "node one"));
+    let answer = recompose(&mut engine, 0, 4, "nodes");
+    let mut expected = vec![edited(Some(1), "host", json!({"caret": {"to": 4}}))];
+    expected.extend(std::iter::repeat_n(edited(Some(1), "host", json!("backspace")), 4));
+    expected.push(edited(Some(1), "host", json!({"insert": "nodes"})));
+    assert_eq!(answer["events"], json!(expected));
+    assert_eq!(answer["event"], Value::Null);
+    // Six edits in flight: Enter is held until their six answers.
+    let answer = call(&mut engine, json!({"op": "enter", "widget": "host"}));
+    assert_eq!(answer["held"], json!(true));
+    // Another recomposition before they are answered is refused: its caret
+    // would go to a place in a value the person has not seen.
+    let answer = recompose(&mut engine, 0, 0, "x");
+    assert_eq!(answer["error"]["code"], json!("stale-revision"));
+}
+
+#[test]
+fn a_recomposition_maps_the_text_drawn_to_the_value() {
+    let mut engine = Engine::new();
+    // At the caret, with nothing replaced: one insert, no caret move.
+    engine.show(&form(Some(1), "ab"));
+    let answer = recompose(&mut engine, 2, 2, "c");
+    assert_eq!(
+        answer["events"],
+        json!([edited(Some(1), "host", json!({"insert": "c"}))])
+    );
+    // Drawn "a<U+0007>b": the escape is one cluster of the value, and
+    // composed text loses its line breaks and controls, as a paste does.
+    let mut engine = Engine::new();
+    engine.show(&form(Some(1), "a\u{7}b"));
+    let answer = recompose(&mut engine, 1, 9, "x\ny");
+    assert_eq!(
+        answer["events"],
+        json!([
+            edited(Some(1), "host", json!({"caret": {"to": 2}})),
+            edited(Some(1), "host", json!("backspace")),
+            edited(Some(1), "host", json!({"insert": "x y"})),
+        ])
+    );
+    // Nothing composed over nothing: no edit, nothing in flight.
+    let mut engine = Engine::new();
+    engine.show(&form(Some(1), "ab"));
+    let answer = recompose(&mut engine, 1, 1, "");
+    assert_eq!(answer["events"], json!([]));
+    let answer = call(&mut engine, json!({"op": "enter", "widget": "host"}));
+    assert_eq!(answer["event"], ok());
+    // Made on another revision, or on a disabled entry: refused.
+    engine.show(&form(Some(2), "ab"));
+    let answer = recompose(&mut engine, 0, 1, "z");
+    assert_eq!(answer["error"]["code"], json!("stale-revision"));
+    let answer = call(
+        &mut engine,
+        json!({"op": "recompose", "widget": "locked", "from": 0, "to": 0, "text": "z"}),
+    );
+    assert_eq!(answer["error"]["code"], json!("disabled"));
 }
 
 #[test]

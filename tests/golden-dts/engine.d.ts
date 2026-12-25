@@ -88,12 +88,14 @@ export type Display = Record<string, unknown>;
 /**
  * The engine's answer. `held` is true for a request held while an edit is in
  * flight (MUI-048): its event, if any, comes with the answer to the `shown`
- * that releases it, once the host has answered every edit.
+ * that releases it, once the host has answered every edit. `events` holds a
+ * recomposition's edits, in order, for the host.
  */
 export type Answer = {
     ok: true;
     focus: Focus;
     event?: Event | null;
+    events?: Event[];
     untrusted?: Untrusted;
     display?: Display;
     held?: boolean;
@@ -139,6 +141,13 @@ export type Request = {
     op: "press";
     widget: string;
     at: number;
+    revision?: number;
+} | {
+    op: "recompose";
+    widget: string;
+    from: number;
+    to: number;
+    text: string;
     revision?: number;
 } | {
     op: "enter";

@@ -81,10 +81,11 @@ export type Display = Record<string, unknown>;
 /**
  * The engine's answer. `held` is true for a request held while an edit is in
  * flight (MUI-048): its event, if any, comes with the answer to the `shown`
- * that releases it, once the host has answered every edit.
+ * that releases it, once the host has answered every edit. `events` holds a
+ * recomposition's edits, in order, for the host.
  */
 export type Answer =
-  | { ok: true; focus: Focus; event?: Event | null; untrusted?: Untrusted; display?: Display; held?: boolean }
+  | { ok: true; focus: Focus; event?: Event | null; events?: Event[]; untrusted?: Untrusted; display?: Display; held?: boolean }
   | { ok: false; error: Refusal };
 
 export type ListKeyName =
@@ -106,6 +107,10 @@ export type Request =
   | { op: "edit"; widget: string; edit: TextEdit; revision?: number }
   | { op: "paste"; widget: string; text: string }
   | { op: "press"; widget: string; at: number; revision?: number }
+  // What an input method composed over the drawn range `from`..`to`, in
+  // scalar values of the value as drawn: the engine answers the edits that
+  // replace it, in `events`. Enter answers only a screen marked `ok`.
+  | { op: "recompose"; widget: string; from: number; to: number; text: string; revision?: number }
   | { op: "enter"; widget: string }
   | { op: "shown" }
   | { op: "clear" };

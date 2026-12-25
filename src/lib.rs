@@ -122,8 +122,27 @@ enum Request {
         #[serde(default)]
         revision: Option<u64>,
     },
-    /// Enter in a text entry: the screen's Enter, which selects its first
-    /// enabled choice, where the TUI's choice focus starts.
+    /// What an input method composed over the text drawn (MUI-048): the
+    /// range `from`..`to`, in scalar values of the text the page drew,
+    /// replaced by `text`. A phone's keyboard recomposes a committed word
+    /// when the caret enters it, or when Backspace reaches it. The range
+    /// goes to the value's nearest grapheme-cluster boundaries, as a press
+    /// does, and the answer gives the edits that replace it, in order: the
+    /// caret to its end, one backspace a cluster, one insert. Made on the
+    /// revision drawn with no edit in flight, since the caret's place is
+    /// absolute; refused otherwise, so that no backspace deletes text the
+    /// person has not seen.
+    Recompose {
+        widget: String,
+        from: u32,
+        to: u32,
+        text: String,
+        #[serde(default)]
+        revision: Option<u64>,
+    },
+    /// Enter in a text entry: the screen's Enter (MUI-052), only on a
+    /// document that says Enter answers it (`"ok": true`). It selects the
+    /// first enabled choice, where the TUI's choice focus starts.
     Enter { widget: String },
     /// The page drew the current document and scrolled focus into view:
     /// activation may now act on it (MUI-029), and a request held while
@@ -145,6 +164,7 @@ impl Request {
             Request::Edit { .. }
                 | Request::Paste { .. }
                 | Request::Press { .. }
+                | Request::Recompose { .. }
                 | Request::Shown
                 | Request::Clear
         )
@@ -258,9 +278,7 @@ fn text_entry<'a>(document: &'a Document, id: &str) -> Option<&'a Widget> {
         .into_iter()
         .chain(document.footer_entries())
         .map(|entry| entry.widget)
-        .find(|widget| {
-            matches!(widget, Widget::TextEntry { .. }) && widget.id() == id
-        })
+        .find(|widget| matches!(widget, Widget::TextEntry { .. }) && widget.id() == id)
 }
 
 /// An edit of the text entry `widget` of the document shown, checked as the
@@ -746,11 +764,23 @@ impl Engine {
             let focus = self.focus_json();
             return json!({ "ok": true, "event": null, "held": true, "focus": focus });
         }
+        let request = match request {
+            Request::Recompose {
+                widget,
+                from,
+                to,
+                text,
+                revision,
+            } => return self.recompose(widget, from..to, &text, revision),
+            request => request,
+        };
         let Some(document) = &self.document else {
             return refused("no-document");
         };
         let event = match request {
-            Request::Clear | Request::Shown => unreachable!("handled above"),
+            Request::Clear | Request::Shown | Request::Recompose { .. } => {
+                unreachable!("handled above")
+            }
             Request::Key { widget, key, page } => {
                 let Some(focus) = self.focus.iter_mut().find(|f| f.widget() == widget) else {
                     return refused("unknown-widget");
@@ -841,6 +871,12 @@ impl Engine {
                     Some(_) => return refused("disabled"),
                     None => return refused("unknown-widget"),
                 }
+                // Enter answers only a screen that says so (MUI-052): on a
+                // form whose first choice is not its answer, such as Delete
+                // or Power off, Enter in a field never acts.
+                if !document.has_ok() {
+                    return refused("no-ok");
+                }
                 let first = document
                     .choice_screen()
                     .choices
@@ -870,6 +906,71 @@ impl Engine {
             "event": event.map(|event| serde_json::from_str::<Value>(&event).expect("valid JSON")),
             "focus": self.focus_json(),
         })
+    }
+
+    /// The edits that replace the drawn `range` of the text entry `widget`
+    /// with `text` (see [`Request::Recompose`]), each checked as the host
+    /// will check it; none if one is refused.
+    fn recompose(
+        &mut self,
+        widget: String,
+        range: std::ops::Range<u32>,
+        text: &str,
+        revision: Option<u64>,
+    ) -> Value {
+        let Some(document) = &self.document else {
+            return refused("no-document");
+        };
+        let (value, caret) = match text_entry(document, &widget) {
+            Some(Widget::TextEntry {
+                value,
+                caret,
+                enabled: true,
+                ..
+            }) => (value, *caret),
+            Some(_) => return refused("disabled"),
+            None => return refused("unknown-widget"),
+        };
+        if self.edits_in_flight > 0 || revision.is_some_and(|r| Some(r) != document.revision()) {
+            return refused("stale-revision");
+        }
+        let literal = document.is_literal(&widget);
+        let start = nearest_boundary(value, literal, range.start.min(range.end));
+        let end = nearest_boundary(value, literal, range.start.max(range.end));
+        let clusters = entry_boundaries(value)
+            .into_iter()
+            .filter(|boundary| *boundary > start && *boundary <= end)
+            .count();
+        let text = pasted(text);
+        let mut edits = Vec::new();
+        if end != caret {
+            edits.push(TextEdit::Caret(CaretMove::To(end)));
+        }
+        edits.extend(std::iter::repeat_with(|| TextEdit::Backspace).take(clusters));
+        if !text.is_empty() {
+            edits.push(TextEdit::Insert(text));
+        }
+        // Nothing composed over nothing: no edit, and the caret stays.
+        if clusters == 0 && edits.len() == 1 && matches!(edits[0], TextEdit::Caret(_)) {
+            edits.clear();
+        }
+        let mut events = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let event = match entry_event(document, widget.clone(), revision, edit) {
+                Ok(event) => event,
+                Err(answer) => return answer,
+            };
+            match encode_event(&event) {
+                Ok(json) => events.push(serde_json::from_str::<Value>(&json).expect("valid JSON")),
+                Err(error) => return json!({ "ok": false, "error": error_json(&error) }),
+            }
+        }
+        if document.revision().is_some() && !events.is_empty() {
+            let count = u32::try_from(events.len()).unwrap_or(u32::MAX);
+            self.edits_in_flight = self.edits_in_flight.saturating_add(count);
+            self.held = None;
+        }
+        json!({ "ok": true, "event": null, "events": events, "focus": self.focus_json() })
     }
 
     /// The page drew the current document: activation may act on it, and a

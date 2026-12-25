@@ -55,6 +55,16 @@ try {
   });
   check("size reported on mount", sizes.length >= 1 && sizes[0].tiles.width === 600 && sizes[0].tiles.height === 300, JSON.stringify(sizes));
   check("tilesSize", component.tilesSize().height === 300);
+  // A resize is reported in the next frame, never within the observer's
+  // callback, so that a redraw cannot change the size it observes.
+  const reported = sizes.length;
+  host.style.width = "580px";
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  check("a resize is reported once, in a later frame", sizes.length === reported + 1 && sizes.at(-1).width === 580, JSON.stringify(sizes.slice(reported)));
+  host.style.width = "";
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
 
   check("render", component.render(doc(1, "/home/a", [{ type: "choice", id: "rescan", label: "Rescan", enabled: true }])));
   await frames();

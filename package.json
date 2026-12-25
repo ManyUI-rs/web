@@ -7,21 +7,23 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./js/engine.d.ts",
-      "default": "./js/engine.js"
+      "types": "./dist/js/engine.d.ts",
+      "default": "./dist/js/engine.js"
     },
     "./component": {
-      "types": "./js/component.d.ts",
-      "default": "./js/component.js"
+      "types": "./dist/js/component.d.ts",
+      "default": "./dist/js/component.js"
     },
-    "./manyui-web.css": "./js/manyui-web.css",
+    "./manyui-web.css": "./dist/js/manyui-web.css",
     "./app": {
-      "types": "./js/app.d.ts",
-      "default": "./js/app.js"
+      "types": "./dist/js/app.d.ts",
+      "default": "./dist/js/app.js"
     }
   },
   "scripts": {
     "build": "cargo build --release --target wasm32-unknown-unknown",
-    "test": "node --test tests/*.test.mjs"
+    "build:ts": "sh scripts/build-ts.sh",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "sh scripts/build-ts.sh && node --test tests/*.test.mjs"
   }
 }

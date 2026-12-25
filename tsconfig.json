@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+//
+// The page code's TypeScript settings (MUI-036). This file type-checks and
+// emits nothing: `tsc -p tsconfig.json`. tsconfig.build.json extends it to
+// emit the declarations into dist/js; Bun emits the modules
+// (scripts/build-ts.sh). tsc and bun come from nix/shell.nix, never from
+// package.json.
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "noEmitOnError": true,
+    "newLine": "lf",
+    "rootDir": "ts",
+    "outDir": "dist/js"
+  },
+  "include": ["ts/*.ts"]
+}

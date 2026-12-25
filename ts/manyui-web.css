@@ -273,15 +273,14 @@
 
 .manyui-disabled .manyui-entry-field { border-style: dashed; opacity: 0.75; }
 
-/* A bar at the caret, in the text colour; it does not blink. */
-.manyui-caret {
-  display: inline-block;
-  flex: none;
-  width: 2px;
-  height: 1.2em;
-  margin-inline: -1px;
-  background: currentColor;
+/* An entry that takes edits (MUI-048): the browser's caret, in the text
+   colour, at the host's caret, drawn only while it has the focus, which
+   the focus ring shows; an empty value still has a line for it. */
+.manyui-entry-field[contenteditable="true"] { cursor: text; caret-color: currentColor; }
+.manyui-entry-field[contenteditable="true"]:focus-visible {
+  outline: 3px solid var(--manyui-focus-ring, Highlight);
 }
+.manyui-entry-field > bdi { min-width: 1px; min-height: 1.2em; }
 
 .manyui-entry-error { margin: 0.25em 0 0; }
 

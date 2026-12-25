@@ -22,9 +22,18 @@
 // Texts holding controls, and literal text (UT-13), are drawn as the engine
 // escaped them with manyui-core, from the copy of the document it answers
 // in `display` (UT-02). The root carries the document's `dir` and `lang`.
+//
+// A text entry (MUI-048) is edited by the host, never here: its field draws
+// the document's value only, and every key, typed or committed text, paste
+// and press goes to the engine as a request, which answers the entry
+// intent for the host. The engine counts the edits in flight and holds
+// Enter, choices and every other intent until the host has answered them
+// all and its document is drawn. Edits and carets refer to the host's
+// value, never to the escaped copy drawn (TA-57): a press sends the place
+// pressed in the text drawn, and the engine maps it to the value.
 
 import type { Event, ManyUI, Refusal } from "./engine.js";
-import type { Answer, Engine, Focus, ListKeyName, Request, TileKeyName, Untrusted } from "./engine.js";
+import type { Answer, Engine, Focus, ListKeyName, Request, TextEdit, TileKeyName, Untrusted } from "./engine.js";
 
 export interface Size {
   /** The element's size, in CSS pixels. */
@@ -253,6 +262,7 @@ type Widget =
 
 interface DrawnDocument {
   title: string;
+  revision?: number;
   dir?: string;
   lang?: string;
   root: Widget;
@@ -307,6 +317,14 @@ class MountedComponent implements Component {
   #frame = 0;
   /** An activation waiting for its target to be drawn (MUI-029). */
   #pending: { widget: string; item: string | null } | null = null;
+  /** An input method is composing in a text entry: drawing waits (MUI-048). */
+  #composing = false;
+  /** A document came while it composed: draw it once it ends. */
+  #deferred = false;
+  /** How many times a document was drawn. */
+  #draws = 0;
+  /** The revision of the document drawn: edits are made on it. */
+  #drawnRevision: number | undefined;
   #lastSize = "";
   #mounted = true;
   /** Per collection drawn: move its drawn focus without a full redraw. */
@@ -339,12 +357,15 @@ class MountedComponent implements Component {
     // A key the person did not mean for this screen never activates: not
     // an input method's composition, not a held Enter, which would go on
     // to the next screen (MUI-022). This covers the choice buttons, which
-    // the browser would otherwise click.
+    // the browser would otherwise click. In a text entry, an input method's
+    // keys are its own: they are kept from ManyUI's handlers, never
+    // cancelled, so that it composes (MUI-048).
     this.#root.addEventListener(
       "keydown",
       (event) => {
-        if (isComposing(event) || (event.repeat && event.key === "Enter")) {
-          event.preventDefault();
+        const composing = isComposing(event);
+        if (composing || (event.repeat && event.key === "Enter")) {
+          if (!(composing && inTextEntry(event))) event.preventDefault();
           event.stopPropagation();
         }
       },
@@ -388,6 +409,8 @@ class MountedComponent implements Component {
       this.#focus = {};
       this.#untrusted = {};
       this.#pending = null;
+      this.#composing = false;
+      this.#deferred = false;
       this.#root.replaceChildren();
       this.#options.onError?.(answer.error);
       return false;
@@ -416,6 +439,10 @@ class MountedComponent implements Component {
     this.#engine.drop();
     this.#document = null;
     this.#untrusted = {};
+    // An activation waiting for a drawing never comes after unmount.
+    this.#pending = null;
+    this.#composing = false;
+    this.#deferred = false;
   }
 
   #resized(): void {
@@ -497,6 +524,16 @@ class MountedComponent implements Component {
     if (!doc) {
       return;
     }
+    // While an input method composes in a text entry, its text is drawn by
+    // the platform in the field, and redrawing the field would end it: a
+    // new document is drawn when it ends (MUI-048).
+    if (this.#composing) {
+      this.#deferred = true;
+      return;
+    }
+    this.#deferred = false;
+    this.#draws++;
+    this.#drawnRevision = doc.revision;
     // Keep keyboard focus on the same widget, and the same part of it (a
     // filter's option, a pager's move), across redraws.
     const focused = document.activeElement;
@@ -552,7 +589,9 @@ class MountedComponent implements Component {
         if (!this.#mounted || !this.#document) {
           return;
         }
-        this.#engine.call({ op: "shown" });
+        // A request the engine held while edits were in flight is released
+        // now, on the document drawn: its event comes with this answer.
+        this.#call({ op: "shown" });
         const pending = this.#pending;
         this.#pending = null;
         if (pending && this.#focus[pending.widget] === pending.item) {
@@ -956,9 +995,10 @@ class MountedComponent implements Component {
   }
 
   /**
-   * A text entry (MUI-048), read-only in this stage: the label, the host's
-   * value with its caret, and the host's error as a warning. Nothing typed
-   * reaches the host yet.
+   * A text entry (MUI-048): the label, the host's value and the host's
+   * error as a warning. The field draws the document's value only, escaped
+   * as the engine drew it when it holds a control; an enabled one takes
+   * edits (`#editable`), a disabled one is read only.
    */
   #textEntry(widget: TextEntryWidget): HTMLElement {
     const labels = this.#labels;
@@ -980,18 +1020,16 @@ class MountedComponent implements Component {
     field.className = "manyui-entry-field";
     field.dataset.widget = widget.id;
     field.setAttribute("role", "textbox");
-    field.setAttribute("aria-readonly", "true");
     field.setAttribute("aria-labelledby", label.id);
-    if (!widget.enabled) field.setAttribute("aria-disabled", "true");
-    // The caret counts scalar values, as the string's iterator does; the
-    // value, caret included, is one isolate (MUI-057).
-    const chars = Array.from(widget.value);
-    const caret = document.createElement("span");
-    caret.className = "manyui-caret";
-    caret.setAttribute("aria-hidden", "true");
-    const value = bdi();
-    value.append(chars.slice(0, widget.caret).join(""), caret, chars.slice(widget.caret).join(""));
+    // The value is one isolate (MUI-057).
+    const value = bdi(widget.value);
     field.append(value);
+    if (widget.enabled) {
+      this.#editable(widget, field, value);
+    } else {
+      field.setAttribute("aria-readonly", "true");
+      field.setAttribute("aria-disabled", "true");
+    }
     box.append(label, field);
     if (widget.error !== undefined) {
       const error = document.createElement("p");
@@ -1005,6 +1043,163 @@ class MountedComponent implements Component {
       box.append(error);
     }
     return box;
+  }
+
+  /**
+   * An enabled text entry's field takes edits (MUI-048). It is editable, so
+   * that it gets the keyboard, the input method and the clipboard, but
+   * nothing edits it here: every input is cancelled and sent to the engine,
+   * in key order, as an edit of the host's value, and the field changes
+   * only with the host's next document. The caret is the browser's, placed
+   * at the document's caret, which the engine moved into the text drawn.
+   * The text an input method composes is the platform's, drawn at the
+   * caret and never sent; once committed it is one insert, and the field
+   * is drawn again from the document.
+   */
+  #editable(widget: TextEntryWidget, field: HTMLElement, value: HTMLElement): void {
+    const id = widget.id;
+    field.contentEditable = "true";
+    field.tabIndex = 0;
+    field.spellcheck = false;
+    field.translate = false;
+    field.setAttribute("aria-readonly", "false");
+    field.setAttribute("aria-multiline", "false");
+    field.setAttribute("autocapitalize", "off");
+    field.setAttribute("autocorrect", "off");
+    field.setAttribute("enterkeyhint", "done");
+    // The caret counts scalar values, as the string's iterator does; the
+    // DOM counts UTF-16 code units.
+    const caret = Array.from(widget.value).slice(0, widget.caret).join("").length;
+    field.addEventListener("focus", () => {
+      const selection = document.getSelection();
+      if (!selection || document.activeElement !== field) return;
+      const text = value.firstChild;
+      if (text instanceof Text) {
+        selection.collapse(text, Math.min(caret, text.length));
+      } else {
+        selection.collapse(value, 0);
+      }
+    });
+    // Made on the document drawn: a caret moved to a position is bound to
+    // its revision, a relative edit composes on the host's echo.
+    const edit = (change: TextEdit) =>
+      this.#call({ op: "edit", widget: id, edit: change, revision: this.#drawnRevision });
+    const enter = () => this.#call({ op: "enter", widget: id });
+    field.addEventListener("keydown", (event) => {
+      // An input method's keys are its own (the root's capture stops them).
+      if (isComposing(event)) return;
+      const command = event.ctrlKey || event.metaKey;
+      switch (event.key) {
+        case "Enter":
+          // The screen's Enter, never a line break; the engine holds it
+          // while an edit is in flight. A held Enter never repeats.
+          event.preventDefault();
+          if (!command && !event.altKey && !event.repeat) enter();
+          return;
+        case "Backspace":
+        case "Delete":
+          // With Ctrl, Alt or Meta, a word or a line, which `beforeinput`
+          // cancels: there are no such edits in this stage.
+          if (command || event.altKey) return;
+          event.preventDefault();
+          edit(event.key === "Backspace" ? "backspace" : "delete");
+          return;
+        case "ArrowLeft":
+        case "ArrowRight":
+        case "Home":
+        case "End": {
+          // Alt with an arrow is the browser's: back and forward.
+          if (event.altKey) return;
+          // The caret moves when the host says so. With Shift or Ctrl, a
+          // selection or a word, it does not move in this stage.
+          event.preventDefault();
+          if (command || event.shiftKey) return;
+          const move =
+            event.key === "ArrowLeft" ? "left"
+            : event.key === "ArrowRight" ? "right"
+            : event.key === "Home" ? "home"
+            : "end";
+          edit({ caret: move });
+          return;
+        }
+        case "ArrowUp":
+        case "ArrowDown":
+        case "PageUp":
+        case "PageDown":
+          // One line: there is nothing to move to.
+          event.preventDefault();
+          return;
+        default:
+          // No selection in this stage: nothing selects the whole value.
+          if (command && !event.altKey && event.key.toLowerCase() === "a") event.preventDefault();
+      }
+    });
+    field.addEventListener("beforeinput", (event) => {
+      // The text an input method composes: the platform draws it at the
+      // caret, and it cannot be cancelled. It is never sent.
+      if (event.inputType === "insertCompositionText") return;
+      // Nothing else edits the field: every edit goes to the host.
+      event.preventDefault();
+      if (this.#composing || event.isComposing) return;
+      switch (event.inputType) {
+        // Typed text, dead keys and AltGr included.
+        case "insertText":
+          if (event.data) edit({ insert: event.data });
+          return;
+        // From keyboards that send no Backspace or Delete key, such as some
+        // on-screen ones.
+        case "deleteContentBackward":
+          edit("backspace");
+          return;
+        case "deleteContentForward":
+          edit("delete");
+          return;
+        case "insertParagraph":
+        case "insertLineBreak":
+          enter();
+          return;
+      }
+    });
+    field.addEventListener("compositionstart", () => {
+      this.#composing = true;
+    });
+    field.addEventListener("compositionend", (event) => {
+      this.#composing = false;
+      const draws = this.#draws;
+      // Only the committed text is an edit: one insert.
+      if (event.data) edit({ insert: event.data });
+      // The composed text was drawn in the field: draw the host's document
+      // again, the latest, unless the host's answer was drawn already.
+      if (this.#draws === draws) this.#draw();
+    });
+    // Should a composition end without its event, drawing goes on.
+    field.addEventListener("focusout", () => {
+      if (!this.#composing) return;
+      this.#composing = false;
+      if (this.#deferred) this.#draw();
+    });
+    // One insert; the engine turns line breaks into spaces and removes
+    // controls, as manyui-core defines them.
+    field.addEventListener("paste", (event) => {
+      event.preventDefault();
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (text) this.#call({ op: "paste", widget: id, text });
+    });
+    // Ctrl+C copies the value as drawn: a control as its escape, never raw.
+    field.addEventListener("copy", (event) => {
+      event.preventDefault();
+      event.clipboardData?.setData("text/plain", widget.value);
+    });
+    // A press places the caret where the host says: the browser's own move
+    // is cancelled, and the place pressed in the text drawn goes to the
+    // engine, which finds the value's nearest boundary (TA-57).
+    field.addEventListener("mousedown", (event) => {
+      if (event.button !== 0 || this.#composing) return;
+      event.preventDefault();
+      field.focus({ preventScroll: true });
+      const at = drawnOffset(value, event.clientX, event.clientY);
+      if (at !== null) this.#call({ op: "press", widget: id, at, revision: this.#drawnRevision });
+    });
   }
 
   #tiles(widget: TilesWidget): HTMLElement {
@@ -1241,6 +1436,48 @@ function textWidth(): (text: string) => number {
 /** Whether an input method is composing: its keys are not ours. */
 function isComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229 || event.key === "Process";
+}
+
+/** Whether a key is pressed in a text entry that takes edits (MUI-048). */
+function inTextEntry(event: KeyboardEvent): boolean {
+  const target = event.target;
+  return target instanceof Element && target.closest('.manyui-entry-field[contenteditable="true"]') !== null;
+}
+
+/** Where the browser finds a point in the text: either API, as it has. */
+interface CaretPoints {
+  caretPositionFromPoint?(x: number, y: number): { offsetNode: Node; offset: number } | null;
+  caretRangeFromPoint?(x: number, y: number): Range | null;
+}
+
+/**
+ * The place in the text drawn in `value` nearest to a point, in scalar
+ * values from its start, or null when the point is not in its field. A
+ * point before the text, or after it, is its start or its end.
+ */
+function drawnOffset(value: HTMLElement, x: number, y: number): number | null {
+  const points = document as unknown as CaretPoints;
+  let node: Node | null = null;
+  let offset = 0;
+  const position = points.caretPositionFromPoint?.(x, y);
+  if (position) {
+    node = position.offsetNode;
+    offset = position.offset;
+  } else {
+    const range = points.caretRangeFromPoint?.(x, y);
+    if (range) {
+      node = range.startContainer;
+      offset = range.startOffset;
+    }
+  }
+  const field = value.parentElement;
+  if (!node || !field || !field.contains(node)) return null;
+  const range = document.createRange();
+  range.selectNodeContents(value);
+  const where = range.comparePoint(node, offset);
+  if (where !== 0) return where < 0 ? 0 : Array.from(value.textContent ?? "").length;
+  range.setEnd(node, offset);
+  return Array.from(range.toString()).length;
 }
 
 /** Keys of a tree or table (MUI-022). */

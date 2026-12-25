@@ -60,7 +60,16 @@
   stroke-width: 1;
 }
 
+/* Each text of the document is its own bidirectional isolate, in the
+   direction of its first strong character (MUI-057, UT-10). */
+.manyui bdi {
+  unicode-bidi: isolate;
+}
+
+/* A tile's label is alone in its SVG text: there, the first strong
+   character gives its direction. */
 .manyui-label {
+  unicode-bidi: plaintext;
   font: 12px sans-serif;
   fill: var(--manyui-tile-text, #000);
   stroke: var(--manyui-tile-halo, rgb(255 255 255 / 0.7));

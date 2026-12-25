@@ -369,7 +369,7 @@ fn invalid_new_widgets_are_refused_with_their_code() {
             "instrument.mode",
         ),
         ("/footer/0/caret", json!(7), "entry.caret"),
-        ("/footer/0/value", json!("a\nb"), "entry.value"),
+        ("/footer/0/max_length", json!(0), "entry.max-length"),
         ("/footer/0/label", json!(""), "entry.label"),
         (
             "/untrusted_columns",
@@ -425,21 +425,226 @@ fn tags(cell: &str) -> String {
 }
 
 #[test]
-fn public_text_with_a_control_or_bidi_control_is_refused() {
+fn a_document_without_controls_answers_as_before() {
     let mut engine = Engine::new();
-    assert_eq!(engine.show(&tags("reading"))["ok"], json!(true));
-    for cell in ["a\u{202E}b", "a\u{200F}b", "bell\u{7}"] {
-        let answer = engine.show(&tags(cell));
+    assert_eq!(
+        engine.show(&tags("reading")),
+        json!({"ok": true, "focus": {"tree": "t"}})
+    );
+    // Right-to-left text and bidirectional formatting characters are drawn
+    // as given, each text in its own isolate: nothing more to answer.
+    for cell in [
+        "a\u{202E}b",
+        "a\u{200F}b",
+        "\u{627}\u{644}\u{642}\u{631}\u{635}",
+        "\u{5E9}\u{5DC}\u{5D5}\u{5DD} 12",
+        "x\u{2067}y",
+    ] {
         assert_eq!(
-            answer,
-            json!({"ok": false, "error": {"code": "text.control", "widget": "tree"}}),
+            engine.show(&tags(cell)),
+            json!({"ok": true, "focus": {"tree": "t"}}),
             "{cell:?}"
         );
-        // Nothing stays drawn: a request finds no document.
-        let answer = call(&mut engine, json!({"op": "shown"}));
-        assert_eq!(answer["ok"], json!(false), "{answer}");
     }
-    // The same characters in untrusted lines and columns are escaped instead
-    // (the console document above holds both).
-    assert_eq!(engine.show(&console(1).to_string())["ok"], json!(true));
+    // A document setting its direction and language is drawn from itself.
+    let mut value: Value = serde_json::from_str(&tags("\u{5D0}")).unwrap();
+    value["dir"] = json!("rtl");
+    value["lang"] = json!("he");
+    let answer = engine.show(&value.to_string());
+    assert_eq!(answer, json!({"ok": true, "focus": {"tree": "t"}}));
+}
+
+#[test]
+fn controls_are_drawn_as_core_escapes_them() {
+    let mut engine = Engine::new();
+    let answer = engine.show(&tags("bell\u{7}"));
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let display = &answer["display"];
+    assert_eq!(
+        display["root"]["children"][0]["rows"][0],
+        json!({"id": "t", "depth": 0, "expandable": false, "expanded": false,
+               "cells": ["bell<U+0007>", "3"]})
+    );
+    // Exactly manyui-core's escape, and the rest of the document as given.
+    let mut expected: Value = serde_json::from_str(&tags("bell\u{7}")).unwrap();
+    expected["root"]["children"][0]["rows"][0]["cells"][0] =
+        json!(manyui_core::escape_controls("bell\u{7}"));
+    assert_eq!(display, &expected);
+    // The document shown is the one given: events name its IDs.
+    let answer = call(
+        &mut engine,
+        json!({"op": "key", "widget": "tree", "key": "activate"}),
+    );
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+}
+
+/// A document holding `text` in every public text of every widget kind,
+/// but the text entry value, which holds `value`: a value refuses line
+/// breaks.
+fn everywhere(text: &str, value: &str) -> Value {
+    json!({
+        "version": "manyui-document/1", "screen_id": "all", "title": text,
+        "root": {"type": "group", "id": "g", "label": text, "children": [
+            {"type": "text", "id": "text", "text": text},
+            {"type": "muted", "id": "muted", "text": text},
+            {"type": "warning", "id": "warning", "text": text},
+            {"type": "field", "id": "field", "label": text, "value": {"known": text}},
+            {"type": "check", "id": "check", "label": text, "state": "passed"},
+            {"type": "step", "id": "step", "label": text, "state": "done"},
+            {"type": "elapsed", "id": "elapsed", "label": text, "seconds": 3, "running": false,
+             "frame": 0},
+            {"type": "progress", "id": "progress", "label": text, "done": 1, "total": 2,
+             "unit": text},
+            {"type": "choice", "id": "choice", "label": text, "enabled": true},
+            {"type": "tree", "id": "tree", "ancestors": [text],
+             "window": {"offset": 1, "total": 2},
+             "columns": [{"header": text, "align": "start"}],
+             "rows": [{"id": "tr", "depth": 1, "expandable": false, "expanded": false,
+                       "cells": [text]}]},
+            {"type": "table", "id": "table",
+             "columns": [{"header": text, "align": "start"}],
+             "rows": [{"id": "tb", "cells": [text]}]},
+            {"type": "tiles", "id": "map", "equivalent": "table", "fallback": text,
+             "tiles": [{"id": "tl", "x": 0, "y": 0, "w": 10000, "h": 10000, "tone": "neutral",
+                        "depth": 0, "frame": false, "label": text, "detail": text}]},
+            {"type": "link", "id": "link", "label": text, "target": {"route": "nodes"}},
+            {"type": "status", "id": "status", "label": text, "value": text, "tone": "caution"},
+            {"type": "filter", "id": "filter", "applies_to": "table", "label": text,
+             "options": [{"id": "o", "label": text}]},
+            {"type": "pager", "id": "pager", "applies_to": "table", "label": text,
+             "previous": false, "next": true},
+            {"type": "secret_entry", "id": "secret", "label": text, "length": 1, "cursor": false},
+            {"type": "drawing", "id": "pad", "name": text, "text": text, "strokes": []},
+            {"type": "instrument", "id": "gauge", "kind": "gauge", "name": text, "text": text,
+             "display": text, "ranges": [{"from": 0, "to": 8, "role": "normal"}],
+             "traits": {"value": 4.2, "unit": "bar", "max": 10}}
+        ]},
+        "footer": [
+            {"type": "text_entry", "id": "entry", "label": text, "value": value, "caret": 0,
+             "max_length": 63, "enabled": true, "error": text}
+        ]
+    })
+}
+
+/// Every string of `value`, keys included.
+fn strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+        Value::Object(members) => {
+            for (key, member) in members {
+                out.push(key.clone());
+                strings(member, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn every_public_text_of_every_widget_is_drawn_escaped() {
+    let given = everywhere(
+        "a\u{1B}[2J\u{7}\u{85}\u{2028}b\u{202E}c",
+        "a\u{1B}[2J\u{7}b\u{202E}c",
+    );
+    let answer = Engine::new().show(&given.to_string());
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let display = &answer["display"];
+    let mut drawn = Vec::new();
+    strings(display, &mut drawn);
+    for text in &drawn {
+        assert!(
+            !text.chars().any(manyui_core::is_escaped_control),
+            "{text:?} in {display}"
+        );
+    }
+    // Every text is the same escape; the override stays, for the isolate.
+    let escaped = "a<ESC>[2J<U+0007><U+0085><U+2028>b\u{202E}c";
+    assert_eq!(display["title"], json!(escaped));
+    assert_eq!(
+        display["root"]["children"][9]["rows"][0]["cells"][0],
+        json!(escaped)
+    );
+    assert_eq!(
+        display["root"]["children"][11]["tiles"][0]["detail"],
+        json!(escaped)
+    );
+    assert_eq!(display["footer"][0]["error"], json!(escaped));
+    let value = "a<ESC>[2J<U+0007>b\u{202E}c";
+    assert_eq!(display["footer"][0]["value"], json!(value));
+    // As many texts as given, and nothing else changed.
+    let mut before = Vec::new();
+    strings(&given, &mut before);
+    assert_eq!(before.len(), drawn.len());
+    assert_eq!(display, &everywhere(escaped, value));
+    // The same document without controls answers without a copy.
+    let plain = "a\u{202E}b \u{5D0}";
+    let answer = Engine::new().show(&everywhere(plain, plain).to_string());
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert!(answer.get("display").is_none(), "{answer}");
+}
+
+#[test]
+fn a_caret_keeps_its_place_in_an_escaped_value() {
+    let mut document = console(1);
+    document["footer"][0]["value"] = json!("a\u{7}b\u{1B}c");
+    document["footer"][0]["caret"] = json!(2);
+    let answer = Engine::new().show(&document.to_string());
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let entry = &answer["display"]["footer"][0];
+    assert_eq!(entry["value"], json!("a<U+0007>b<ESC>c"));
+    // After the bell: "a<U+0007>" is nine characters.
+    assert_eq!(entry["caret"], json!(9));
+    document["footer"][0]["caret"] = json!(5);
+    let answer = Engine::new().show(&document.to_string());
+    assert_eq!(answer["display"]["footer"][0]["caret"], json!(16));
+}
+
+#[test]
+fn literal_text_shows_its_bidirectional_characters_and_controls() {
+    let mut value: Value = serde_json::from_str(&tags("txt\u{202E}exe.doc")).unwrap();
+    value["root"]["children"][0]["columns"][1]["header"] = json!("Disk \u{2067}x");
+    value["literal_columns"] = json!([{"widget": "tree", "column": 0}]);
+    let answer = Engine::new().show(&value.to_string());
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let tree = &answer["display"]["root"]["children"][0];
+    assert_eq!(tree["rows"][0]["cells"], json!(["txt<U+202E>exe.doc", "3"]));
+    // Not literal: drawn as given, in its isolate.
+    assert_eq!(tree["columns"][1]["header"], json!("Disk \u{2067}x"));
+    // A whole widget: its headers and every cell, with `<` doubled as
+    // untrusted text writes it.
+    value.as_object_mut().unwrap().remove("literal_columns");
+    value["literal"] = json!(["tree"]);
+    value["root"]["children"][0]["rows"][0]["cells"][1] = json!("<3\u{200B}");
+    let answer = Engine::new().show(&value.to_string());
+    let tree = &answer["display"]["root"]["children"][0];
+    assert_eq!(tree["columns"][1]["header"], json!("Disk <U+2067>x"));
+    assert_eq!(
+        tree["rows"][0]["cells"],
+        json!(["txt<U+202E>exe.doc", "<<3<U+200B>"])
+    );
+    // Literal text with nothing to show gives no copy.
+    let mut plain: Value = serde_json::from_str(&tags("sda")).unwrap();
+    plain["literal"] = json!(["tree"]);
+    let answer = Engine::new().show(&plain.to_string());
+    assert!(answer.get("display").is_none(), "{answer}");
+    // A mark naming nothing is refused by its code.
+    plain["literal"] = json!(["nothing"]);
+    let answer = Engine::new().show(&plain.to_string());
+    assert_eq!(
+        answer["error"],
+        json!({"code": "literal", "widget": "nothing"})
+    );
+}
+
+#[test]
+fn untrusted_text_keeps_its_escape() {
+    // UT-12: untrusted lines and columns are escaped as before, and left
+    // out of the display copy, which the page does not draw them from.
+    let answer = Engine::new().show(&console(1).to_string());
+    assert_eq!(
+        answer["untrusted"]["events"],
+        json!({"columns": {"1": ["a<U+202E>b", "tab<TAB>here <<x>"]}})
+    );
+    assert!(answer.get("display").is_none(), "{answer}");
 }

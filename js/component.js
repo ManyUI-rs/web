@@ -89,7 +89,7 @@ class Component {
   /** Per collection drawn: move its drawn focus without a full redraw. */
   #refocus = new Map();
 
-  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [] } = {}) {
+  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true } = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -98,7 +98,10 @@ class Component {
     if (activateOn !== "double" && activateOn !== "click") {
       throw new Error('manyui-web: activateOn is "double" or "click"');
     }
-    this.#options = { onIntent, onSize, onError, activateOn };
+    if (typeof showTitle !== "boolean") {
+      throw new Error("manyui-web: showTitle is true or false");
+    }
+    this.#options = { onIntent, onSize, onError, activateOn, showTitle };
     // An entry that is not an origin is the host's mistake: refused here.
     this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
     this.#labels = { ...LABELS, ...labels };
@@ -243,6 +246,21 @@ class Component {
     }
   }
 
+  /**
+   * Enter on a list or tiles: it acts on the focused item, waiting for it
+   * to be drawn when a key moved it and the drawing is not painted yet
+   * (MUI-029). A new document, or another move, drops it. With nothing
+   * focused there is nothing to wait for: the engine answers at once.
+   */
+  #activateKey(widget) {
+    const item = this.#focus[widget];
+    if (this.#frame && item !== undefined) {
+      this.#pending = { widget, item };
+    } else {
+      this.#call({ op: "key", widget, key: "activate" });
+    }
+  }
+
   #draw() {
     const doc = this.#document;
     // Keep keyboard focus on the same widget, and the same part of it (a
@@ -260,7 +278,9 @@ class Component {
       footer.append(this.#widget(widget));
     }
     const title = document.createElement("h2");
-    title.className = "manyui-title";
+    // A host whose own heading names the panel may hide the title; it stays
+    // for screen readers, which still get the screen's name (MUI-009).
+    title.className = this.#options.showTitle ? "manyui-title" : "manyui-title manyui-hidden";
     title.append(bdi(doc.title));
     // The screen's base direction and language, when the document sets
     // them; otherwise those of the page (MUI-057).
@@ -558,6 +578,10 @@ class Component {
       if (!key) return;
       event.preventDefault();
       const row = box.querySelector("tbody tr");
+      if (key === "activate") {
+        this.#activateKey(widget.id);
+        return;
+      }
       const page = row ? Math.max(1, Math.floor(box.clientHeight / row.offsetHeight) - 1) : 1;
       this.#call({ op: "key", widget: widget.id, key, page });
     });
@@ -886,6 +910,10 @@ class Component {
       const key = tileKey(event);
       if (!key) return;
       event.preventDefault();
+      if (key === "activate") {
+        this.#activateKey(widget.id);
+        return;
+      }
       this.#call({ op: "key", widget: widget.id, key });
     });
     return box;

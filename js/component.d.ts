@@ -59,6 +59,12 @@ export interface Options {
    * only. None by default.
    */
   externalOrigins?: Iterable<string>;
+  /**
+   * Whether the document's title is shown (the default). When false, it is
+   * hidden visually and kept for screen readers, for a host whose own
+   * heading already names the panel.
+   */
+  showTitle?: boolean;
 }
 
 export interface Component {

@@ -5,3 +5,4 @@ Prebuilt packages of the web adapter (MUI-036), one directory per source revisio
 | Package | web | manyui-core, manyui-json |
 |---|---|---|
 | [manyui-web-ef507866ccdc](manyui-web-ef507866ccdc/MANIFEST.md) | `ef507866ccdc` | `c61a68e61469` |
+| [manyui-web-962e063fba18](manyui-web-962e063fba18/MANIFEST.md) | `962e063fba18` | `ebb59d91b0ab` |

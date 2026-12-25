@@ -1,4 +1,4 @@
-//! A console engine for the browser tests of `js/app.js`. Routes:
+//! A console engine for the browser tests of `ts/app.ts`. Routes:
 //! - `nodes`: `GET /api/nodes`, a table of nodes, kept current by
 //!   `/api/watch` (resumed with `since`);
 //! - `nodes/<name>`: one node, from the table's activation;

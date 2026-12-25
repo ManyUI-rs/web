@@ -1,7 +1,8 @@
 // The widgets added with manyui-core c61a68e (links, status, filters,
 // pagers, untrusted text, secret and text entries, drawing areas and
 // instruments) drawn by the component in headless Chromium, under a strict
-// CSP. Needs the release .wasm:
+// CSP. Needs the built page code and the release .wasm:
+//   sh scripts/build-ts.sh
 //   cargo build --release --target wasm32-unknown-unknown
 import { test } from "node:test";
 import assert from "node:assert/strict";

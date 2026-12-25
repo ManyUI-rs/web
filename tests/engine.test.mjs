@@ -72,3 +72,44 @@ test("refusals carry codes, never text, and engines are separate", async () => {
   one.drop();
   two.drop();
 });
+
+test("links, filters and pagers give checked intents; untrusted text comes escaped", async () => {
+  const manyui = await init(await readFile(wasm));
+  const engine = manyui.engine();
+  const answer = engine.show({
+    version: "manyui-document/1",
+    screen_id: "node",
+    title: "Node",
+    revision: 4,
+    root: {
+      type: "group", id: "g", label: "",
+      children: [
+        { type: "link", id: "back", label: "Nodes", target: { route: "nodes" } },
+        { type: "filter", id: "kind", applies_to: "events", label: "Kind", options: [{ id: "all", label: "All" }] },
+        {
+          type: "table", id: "events",
+          columns: [{ header: "Message", align: "start" }],
+          rows: [{ id: "e1", cells: ["\u202Eevil"] }],
+        },
+        { type: "pager", id: "pages", applies_to: "events", label: "1 to 1", previous: false, next: true },
+        { type: "untrusted", id: "log", label: "Log", lines: ["<x>\n"] },
+        { type: "text_entry", id: "host", label: "Host", value: "n", caret: 1, max_length: 8, enabled: true },
+      ],
+    },
+    untrusted_columns: [{ widget: "events", column: 0 }],
+  });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.deepEqual(answer.untrusted, {
+    events: { columns: { 0: ["<U+202E>evil"] } },
+    log: { lines: ["<<x><LF>"] },
+  });
+  const item = (request) => engine.call(request).event;
+  assert.deepEqual(item({ op: "follow", widget: "back" }).action, { type: "follow" });
+  assert.equal(item({ op: "follow", widget: "back" }).revision, 4);
+  assert.deepEqual(item({ op: "filter", widget: "kind", option: "all" }).action, { type: "filter", option: "all" });
+  assert.deepEqual(item({ op: "page", widget: "pages", step: "next" }).action, { type: "page", step: "next" });
+  assert.equal(engine.call({ op: "page", widget: "pages", step: "previous" }).error.code, "no-action");
+  // A text entry is drawn read-only: nothing edits it in this stage.
+  assert.equal(engine.call({ op: "key", widget: "host", key: "left" }).error.code, "unknown-widget");
+  engine.drop();
+});

@@ -94,8 +94,8 @@ pub unsafe extern "C" fn manyui_show(handle: u32, ptr: *mut u8, len: usize) -> u
     answer(handle, take(ptr, len), Engine::show)
 }
 
-/// Handle a request (a key, a pointer, a choice, `shown`, `clear`);
-/// returns the answer's length.
+/// Handle a request (a key, a pointer, a choice, a link, a filter, a pager,
+/// `shown`, `clear`); returns the answer's length.
 ///
 /// # Safety
 /// `ptr` and `len` come from one `manyui_alloc` not yet consumed.

@@ -16,6 +16,21 @@ export interface Labels {
   check: Record<"passed" | "failed" | "skipped" | "pending", string>;
   step: Record<"started" | "done" | "failed", string>;
   equivalent: string;
+  /** As manyui-core's `Labels` (MUI-046 to MUI-049). */
+  separator: string;
+  caution: string;
+  critical: string;
+  untrusted: string;
+  unavailable: string;
+  maskedField: string;
+  firstOfTwo: string;
+  confirmation: string;
+  empty: string;
+  character: string;
+  characters: string;
+  /** The accessible names of a pager's `<` and `>`. */
+  previousPage: string;
+  nextPage: string;
 }
 
 export const LABELS: Labels;
@@ -31,11 +46,19 @@ export interface Options {
   onError?: (refusal: Refusal) => void;
   labels?: Partial<Labels>;
   /**
-   * How a pointer opens a tile: "double" (the default) selects on a click
-   * and activates on a double click; "click" activates on a single click,
-   * once the selection is drawn (MUI-034). Rows always need a double click.
+   * How a pointer opens a tile or a tree or table row: "double" (the
+   * default) selects on a click and activates on a double click; "click"
+   * activates on a single click, once the selection is drawn (MUI-034).
+   * A click with Ctrl, Shift, Alt or Meta only selects, and a click on a
+   * tree row's expander only selects and toggles.
    */
   activateOn?: "double" | "click";
+  /**
+   * Origins, such as "https://docs.example", whose external links open in
+   * a new tab (MUI-040, MUI-046). Any other external link is shown as text
+   * only. None by default.
+   */
+  externalOrigins?: Iterable<string>;
 }
 
 export interface Component {

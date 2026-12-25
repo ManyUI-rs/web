@@ -168,6 +168,38 @@ try {
   check("a click on the name only selects", toggled.at(-1).action.type === "select" && toggled.length === 3);
   treeView.unmount();
 
+  // A tree with single-click activation: a click on a row activates it once
+  // drawn; the expander only toggles; a click with Ctrl only selects.
+  const opened = [];
+  const singleTree = mount(host, { manyui, activateOn: "click", onIntent: (event) => opened.push(event) });
+  const tree = (revision) => ({
+    version: "manyui-document/1", screen_id: "tags", title: "Tags", revision,
+    root: { type: "tree", id: "tags", columns: [{ header: "Tag", align: "start" }, { header: "Notes", align: "end" }], rows: [
+      { id: "projects", depth: 0, expandable: true, expanded: false, cells: ["projects", "12"] },
+      { id: "reading", depth: 0, expandable: false, expanded: false, cells: ["reading", "3"] },
+    ] },
+  });
+  singleTree.render(tree(1));
+  await frames();
+  host.querySelector('tr[data-item="reading"] td').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  await frames();
+  check("single click on a tree row activates once drawn", opened.at(-1)?.action?.type === "activate" && opened.at(-1).action.item === "reading", JSON.stringify(opened));
+  const afterRow = opened.length;
+  host.querySelector('tr[data-item="reading"] td').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+  host.querySelector('tr[data-item="reading"] td').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await frames();
+  check("a double click on a tree row activates no more", opened.length === afterRow, JSON.stringify(opened.slice(afterRow)));
+  host.querySelector('tr[data-item="projects"] .manyui-expander').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  await frames();
+  check("the expander only selects and toggles", opened.slice(afterRow).map((e) => e.action.type).join() === "select,toggle", JSON.stringify(opened.slice(afterRow)));
+  singleTree.render(tree(2));
+  await frames();
+  const beforeCtrl = opened.length;
+  host.querySelector('tr[data-item="reading"] td').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, ctrlKey: true }));
+  await frames();
+  check("a click with Ctrl only selects", opened.slice(beforeCtrl).map((e) => e.action.type).join() === "select", JSON.stringify(opened.slice(beforeCtrl)));
+  singleTree.unmount();
+
   // StrictMode: mount, unmount, mount again.
   const again = mount(host, { manyui });
   again.unmount();

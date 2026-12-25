@@ -13,8 +13,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Pinned by revision (MUI-036); MIT.
-manyui-core = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "1f9c190e1f1dcf00140802705b7ad4686c3bf120" }
-manyui-json = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "1f9c190e1f1dcf00140802705b7ad4686c3bf120" }
+manyui-core = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "c61a68e614693ced788d4805b6a52f39843f826e" }
+manyui-json = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "c61a68e614693ced788d4805b6a52f39843f826e" }
 # MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

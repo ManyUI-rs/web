@@ -1,6 +1,6 @@
 # ManyUI-rs Web adapter
 
-Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Prebuilt packages are published by revision (see Packages). Pinch gestures, a canvas renderer for very large treemaps and a Nix build of the package are not done yet.
+Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Prebuilt packages are published by revision (see Packages). Pinch gestures, a canvas renderer for very large treemaps, typing into a text entry, graphical instruments and drawing areas, and a Nix build of the package are not done yet.
 
 The intended adapter draws ManyUI documents graphically in a web page, as an embeddable component sized by its container. Its first use is the ClusterConsole console's treemaps (`Tiles` with an accessible `Tree` or `Table` equivalent), which would replace ClusterConsole's own drawing code once the adapter can.
 
@@ -14,17 +14,28 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
 
 ## Layout
 
-- `src/`: the engine, `manyui-core` and `manyui-json` pinned by revision, built to `manyui_web.wasm`.
-  - The module imports nothing. The page passes JSON in its memory: a `manyui-document/1` document to `manyui_show`, and requests (a key, a pointer, a choice, `shown` after each draw) to `manyui_call`. Answers are JSON with the focus to draw and a `manyui-intent/1` event for the host, or a refusal carrying a stable code and IDs, never document text.
+- `src/`: the engine, `manyui-core` and `manyui-json` pinned by revision (manyui-rs `c61a68e`), built to `manyui_web.wasm`.
+  - The module imports nothing. The page passes JSON in its memory: a `manyui-document/1` document to `manyui_show`, and requests (a key, a pointer, a choice, a link followed, a filter's option, a pager's move, `shown` after each draw) to `manyui_call`. Answers are JSON with the focus to draw and a `manyui-intent/1` event for the host, or a refusal carrying a stable code and IDs (and the trait name, for an instrument), never document text.
+  - A document holding untrusted text gets it back in `untrusted`, escaped by `manyui-core`'s `escape_untrusted`, for the page to draw as it is.
 - `js/engine.js` and `js/engine.d.ts`: an ES module with no dependencies.
   - `init(url | Response | bytes | Module)` loads the module from where the host serves it; nothing is fetched implicitly.
   - `engine()` gives one engine per component, with `show`, `call` and `drop`.
 
 - `js/component.js`, `js/component.d.ts` and `js/manyui-web.css`: the component.
-  - `mount(element, {manyui, onIntent, onSize, onError, labels})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
+  - `mount(element, {manyui, onIntent, onSize, onError, labels, activateOn, externalOrigins})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
   - Tiles are drawn in SVG, with tones from `--manyui-tone-*` and the selection outlined and dashed. Their equivalent is an ARIA grid or treegrid; the fallback is the drawing's description and the selection is announced. A selection whose label is not drawn whole is named below the tiles.
+  - It draws every widget of `manyui-document/1`, with the text `manyui-core` gives the terminal renderers, from the host's `labels` (the separator, the tone words, the untrusted mark, as `Labels`):
+    - text, muted text, warnings, fields, checks, steps, elapsed times, progress and choices;
+    - trees and tables as ARIA treegrids and grids, and tiles in SVG;
+    - links (MUI-046): a route gives the `follow` intent; an external URL opens in a new tab only if its origin is in `externalOrigins`, and is otherwise shown as text; either way `label <target>` is shown;
+    - a status, `label: value`, with `(caution)` or `(critical)` and a tone token, `--manyui-tone-positive`, `--manyui-tone-caution` or `--manyui-tone-critical`, so colour is never the only cue;
+    - a filter, one button per option, the chosen one marked `[x]`, giving the `filter` intent; a pager, `<` and `>` for the moves that exist, giving the `page` intent;
+    - untrusted text and untrusted columns of trees and tables, apart (dashed), labelled `(unverified)`, escaped by the engine and always set as text;
+    - a secret entry as its mask only (`Passphrase (1/2): ***_`), with its spoken form for screen readers;
+    - a text entry read-only: its label, the value with its caret, and the error as a warning. Typing into it is a later stage;
+    - a drawing area and an instrument as their text equivalent, `name: text`, as the TUI draws them.
   - Keys go through the engine.
-  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile with `activateOn: "click"`. Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander toggles the row.
+  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile, a tree row or a table row with `activateOn: "click"` (a click with Ctrl, Shift, Alt or Meta only selects). Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander selects and toggles the row, and never activates it.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
 
 ## A product console
@@ -59,7 +70,7 @@ Targets are at least 44 px, and the page never scrolls sideways. The product's A
 cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
 (cd tests/demo-engine && cargo build --release --target wasm32-unknown-unknown) # the demo console engine
-node --test tests/*.test.mjs                          # the module, the component and the console in headless Chromium (CDP, strict CSP)
+node --test tests/*.test.mjs                          # the module, the component, its widgets and the console in headless Chromium (CDP, strict CSP)
 node tests/perf.mjs                                   # timings with 4,000 and 8,000 tiles
 ```
 

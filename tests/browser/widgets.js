@@ -1,0 +1,213 @@
+// Runs in the page; writes `{passed, failed: [...]}` into #result. The
+// widgets of manyui-core c61a68e: links, status, filters and pagers,
+// untrusted text and columns (MUI-046), secret and text entries (MUI-047,
+// MUI-048), drawing areas (MUI-055) and instruments (MUI-056).
+import { init } from "/js/engine.js";
+import { mount } from "/js/component.js";
+
+const results = { passed: [], failed: [] };
+const frames = (n = 3) =>
+  new Promise((resolve) => {
+    const step = () => (n-- <= 0 ? resolve() : requestAnimationFrame(step));
+    step();
+  });
+function check(name, condition, detail = "") {
+  (condition ? results.passed : results.failed).push(condition ? name : `${name} ${detail}`);
+}
+
+const doc = (revision, { footer, previous = false } = {}) => ({
+  version: "manyui-document/1",
+  screen_id: "node",
+  title: "Node n1",
+  revision,
+  root: {
+    type: "group", id: "g", label: "",
+    children: [
+      { type: "link", id: "back", label: "Nodes", target: { route: "nodes" } },
+      { type: "link", id: "docs", label: "Manual", target: { external: "https://docs.example/nodes" } },
+      { type: "link", id: "other", label: "Elsewhere", target: { external: "https://other.example/" } },
+      { type: "status", id: "phase", label: "Phase", value: "Draining", tone: "caution" },
+      { type: "status", id: "ready", label: "Ready", value: "yes", tone: "positive" },
+      { type: "status", id: "down", label: "Link", value: "down", tone: "critical" },
+      {
+        type: "filter", id: "kind", applies_to: "events", label: "Kind", selected: "all",
+        options: [{ id: "all", label: "All" }, { id: "drain", label: "Drain" }],
+      },
+      {
+        type: "table", id: "events",
+        columns: [{ header: "Time", align: "start" }, { header: "Message", align: "start" }],
+        rows: [
+          { id: "e1", cells: ["12:00", "a\u202Eb"] },
+          { id: "e2", cells: ["12:01", "tab\there <b>x</b>"] },
+        ],
+      },
+      { type: "pager", id: "pages", applies_to: "events", label: "Events 1 to 2", previous, next: true },
+      { type: "untrusted", id: "log", label: "Run log", lines: ["\u001b]0;owned\u0007", "<ESC>", "<b>bold</b>\u200b"] },
+      { type: "secret_entry", id: "pass", label: "Passphrase", repeat: "first", length: 3, cursor: true },
+      {
+        type: "drawing", id: "pad", name: "Test area", text: "1 stroke",
+        strokes: [{ points: [[0.1, 0.2, 0.5], [0.3, 0.4, 0.6]] }],
+      },
+      {
+        type: "instrument", id: "pressure", kind: "gauge", name: "Inlet pressure", text: "4.2 bar, normal",
+        ranges: [{ from: 0, to: 8, role: "normal" }], traits: { value: 4.2, unit: "bar", max: 10 },
+      },
+    ],
+  },
+  footer: footer ?? [
+    {
+      type: "text_entry", id: "host", label: "Host name", value: "node-1", caret: 4,
+      max_length: 63, enabled: true, error: "Letters only",
+    },
+  ],
+  untrusted_columns: [{ widget: "events", column: 1 }],
+});
+
+try {
+  const manyui = await init("/target/wasm32-unknown-unknown/release/manyui_web.wasm");
+  const host = document.getElementById("host");
+  const intents = [];
+  const errors = [];
+  const component = mount(host, {
+    manyui,
+    externalOrigins: ["https://docs.example"],
+    onIntent: (event) => intents.push(event),
+    onError: (error) => errors.push(error),
+  });
+  check("render", component.render(doc(1)), JSON.stringify(errors));
+  await frames();
+  const $ = (selector) => host.querySelector(selector);
+  const big = (node) => {
+    const box = node?.getBoundingClientRect();
+    return box && box.width >= 44 && box.height >= 44;
+  };
+
+  // Links: a route gives the follow intent; an allowed origin opens in a
+  // new tab; any other external link is text.
+  const route = $('[data-widget="back"]');
+  check("route link", route?.getAttribute("role") === "link" && route.tabIndex === 0 && !route.hasAttribute("href"));
+  check("route link text", route?.parentElement.textContent === "Nodes <nodes>", route?.parentElement.textContent);
+  route.click();
+  check("route link follows", intents.at(-1)?.widget === "back" && intents.at(-1).action.type === "follow", JSON.stringify(intents.at(-1)));
+  route.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  check("Enter follows", intents.length === 2 && intents.at(-1).action.type === "follow");
+  route.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true }));
+  check("a held Enter follows nothing", intents.length === 2);
+  check("route link is 44 px", big(route), JSON.stringify(route.getBoundingClientRect()));
+  const allowed = $('[data-widget="docs"]');
+  check("allowed external link opens in a new tab",
+    allowed?.getAttribute("href") === "https://docs.example/nodes" && allowed.target === "_blank" && allowed.rel === "noopener noreferrer");
+  check("external link shows its URL", allowed?.parentElement.textContent === "Manual <https://docs.example/nodes>");
+  const other = [...host.querySelectorAll(".manyui-link-line")].find((line) => line.textContent.startsWith("Elsewhere"));
+  check("other external link is text only", other && !other.querySelector("a") && other.textContent === "Elsewhere <https://other.example/>");
+
+  // Status: the word for caution and critical, and a tone token.
+  const statuses = [...host.querySelectorAll(".manyui-status")];
+  check("status text", statuses.map((p) => p.textContent).join("|") === "Phase: Draining (caution)|Ready: yes|Link: down (critical)",
+    statuses.map((p) => p.textContent).join("|"));
+  check("caution tone from CSS", getComputedStyle(statuses[0]).borderInlineStartColor === "rgb(161, 92, 0)",
+    getComputedStyle(statuses[0]).borderInlineStartColor);
+  check("critical drawn like a warning", Number(getComputedStyle(statuses[2]).fontWeight) >= 700);
+
+  // Filter: one button per option, the chosen one marked [x] and pressed.
+  const options = [...host.querySelectorAll('.manyui-option[data-widget="kind"]')];
+  check("filter options", options.map((b) => b.textContent).join("|") === "[x] All|[ ] Drain", options.map((b) => b.textContent).join("|"));
+  check("chosen option pressed", options[0]?.getAttribute("aria-pressed") === "true" && options[1]?.getAttribute("aria-pressed") === "false");
+  check("filter named and controls its list", $(".manyui-filter").getAttribute("aria-labelledby") && $(".manyui-filter").getAttribute("aria-controls") === $('[data-widget="events"]').id);
+  check("filter label", $(".manyui-filter-label").textContent === "Kind: ");
+  check("filter options are 44 px", options.every(big));
+  options[1].click();
+  check("filter intent", intents.at(-1)?.action?.type === "filter" && intents.at(-1).action.option === "drain" && intents.at(-1).revision === 1,
+    JSON.stringify(intents.at(-1)));
+
+  // Pager: only the moves that exist.
+  const pager = $(".manyui-pager");
+  check("pager text", pager?.textContent === "Events 1 to 2 >", pager?.textContent);
+  const next = pager.querySelector('[data-part="next"]');
+  check("pager move named", next?.getAttribute("aria-label") === "Next page" && !pager.querySelector('[data-part="previous"]'));
+  check("pager move is 44 px", big(next));
+  next.focus();
+  next.click();
+  check("page intent", intents.at(-1)?.action?.type === "page" && intents.at(-1).action.step === "next", JSON.stringify(intents.at(-1)));
+  // The host answers with the next page: focus stays on the same move.
+  check("next revision", component.render(doc(2, { previous: true })));
+  check("focus kept on the move", document.activeElement?.dataset.part === "next" && document.activeElement.dataset.widget === "pages");
+  check("both moves", $(".manyui-pager").textContent === "< Events 1 to 2 >", $(".manyui-pager").textContent);
+
+  // Untrusted text: apart, labelled, escaped by the engine, never markup.
+  const log = $(".manyui-untrusted");
+  check("untrusted heading", log?.querySelector("h3")?.textContent === "Run log (unverified):", log?.querySelector("h3")?.textContent);
+  const lines = [...log.querySelectorAll(".manyui-untrusted-line")].map((p) => p.textContent);
+  check("untrusted lines escaped", JSON.stringify(lines) === JSON.stringify(["<ESC>]0;owned<U+0007>", "<<ESC>", "<<b>bold<</b><U+200B>"]),
+    JSON.stringify(lines));
+  check("untrusted text is never markup", !host.querySelector("b") && log.querySelectorAll("*").length === 4);
+  check("untrusted apart", getComputedStyle(log).borderTopStyle === "dashed");
+  const headers = [...host.querySelectorAll('[data-widget="events"] th')].map((th) => th.textContent);
+  check("untrusted column marked", headers.join("|") === "Time|Message (unverified)", headers.join("|"));
+  const cells = [...host.querySelectorAll('[data-widget="events"] .manyui-untrusted-cell')].map((td) => td.textContent);
+  check("untrusted cells escaped", JSON.stringify(cells) === JSON.stringify(["a<U+202E>b", "tab<TAB>here <<b>x<</b>"]), JSON.stringify(cells));
+  check("trusted cells as given", host.querySelector('[data-widget="events"] td')?.textContent === "12:00");
+
+  // A secret entry: the count only.
+  const secret = $(".manyui-secret");
+  check("secret mask", secret?.firstChild.textContent === "Passphrase (1/2): ***_" && secret.firstChild.getAttribute("aria-hidden") === "true",
+    secret?.firstChild.textContent);
+  check("secret spoken", secret?.querySelector(".manyui-hidden")?.textContent === "Passphrase, 1 of 2, masked field, 3 characters");
+  check("secret not live", !secret.closest("[aria-live]"));
+
+  // A text entry, read-only: label, value with its caret, error.
+  const field = $('[data-widget="host"]');
+  check("text entry label", document.getElementById(field?.getAttribute("aria-labelledby"))?.textContent === "Host name:");
+  check("text entry value", field?.textContent === "node-1" && field.getAttribute("role") === "textbox" && field.getAttribute("aria-readonly") === "true",
+    field?.textContent);
+  const caret = field.querySelector(".manyui-caret");
+  check("caret after four characters", caret?.previousSibling?.textContent === "node" && caret.nextSibling?.textContent === "-1");
+  check("caret drawn", caret && caret.getBoundingClientRect().width >= 1 && caret.getBoundingClientRect().height > 0);
+  const error = document.getElementById(field.getAttribute("aria-describedby"));
+  check("text entry error", error?.textContent === "Warning: Letters only" && field.getAttribute("aria-invalid") === "true", error?.textContent);
+  const before = intents.length;
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+  field.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "a", bubbles: true }));
+  field.click();
+  check("typing gives nothing yet", intents.length === before && field.textContent === "node-1");
+  check("not editable", !field.isContentEditable && !host.querySelector("input, textarea"));
+  check("disabled entry", component.render(doc(3, {
+    footer: [{ type: "text_entry", id: "host", label: "Host name", value: "", caret: 0, max_length: 8, enabled: false }],
+  })) && $('[data-widget="host"]').getAttribute("aria-disabled") === "true" && $(".manyui-entry-label").textContent === "Host name: [unavailable]",
+  $(".manyui-entry-label")?.textContent);
+
+  // Drawing areas and instruments: their text equivalent only.
+  check("drawing text", $(".manyui-drawing")?.textContent === "Test area: 1 stroke");
+  check("no strokes drawn", !$(".manyui-drawing svg, .manyui-drawing canvas"));
+  check("instrument text", $(".manyui-instrument")?.textContent === "Inlet pressure: 4.2 bar, normal" && $(".manyui-instrument").dataset.kind === "gauge");
+
+  // Refusals, by code.
+  check("untrusted text never in the footer", !component.render(doc(4, {
+    footer: [{ type: "untrusted", id: "u", label: "Note", lines: ["Enter to confirm"] }],
+  })) && errors.at(-1)?.code === "untrusted-in-footer", JSON.stringify(errors.at(-1)));
+  check("nothing drawn after a refusal", host.querySelector(".manyui").children.length === 0);
+  const bad = doc(5);
+  bad.root.children[12].traits = { needle: 1 };
+  check("instrument trait refused by name", !component.render(bad) && errors.at(-1)?.code === "instrument.trait"
+    && errors.at(-1).widget === "pressure" && errors.at(-1).trait === "needle", JSON.stringify(errors.at(-1)));
+  const link = doc(6);
+  link.root.children[1].target.external = "https://good.example@evil.example/";
+  check("link refused", !component.render(link) && errors.at(-1)?.code === "link");
+  component.unmount();
+
+  // The host's labels: a French separator and words.
+  const french = mount(host, {
+    manyui,
+    labels: { separator: "\u202f: ", caution: "prudence", untrusted: "non vérifié" },
+  });
+  check("french render", french.render(doc(1)));
+  check("french status", $(".manyui-status")?.textContent === "Phase\u202f: Draining (prudence)");
+  check("french heading drops the trailing space", $(".manyui-untrusted h3")?.textContent === "Run log (non vérifié)\u202f:");
+  check("french instrument", $(".manyui-instrument")?.textContent === "Inlet pressure\u202f: 4.2 bar, normal");
+  check("no external link opens by default", !$('a[href]'));
+  french.unmount();
+  check("unmount removes everything", host.children.length === 0);
+} catch (error) {
+  results.failed.push(`exception ${error?.stack ?? error}`);
+}
+document.getElementById("result").textContent = JSON.stringify(results);

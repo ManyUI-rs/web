@@ -46,9 +46,11 @@ export interface Options {
   onError?: (refusal: Refusal) => void;
   labels?: Partial<Labels>;
   /**
-   * How a pointer opens a tile: "double" (the default) selects on a click
-   * and activates on a double click; "click" activates on a single click,
-   * once the selection is drawn (MUI-034). Rows always need a double click.
+   * How a pointer opens a tile or a tree or table row: "double" (the
+   * default) selects on a click and activates on a double click; "click"
+   * activates on a single click, once the selection is drawn (MUI-034).
+   * A click with Ctrl, Shift, Alt or Meta only selects, and a click on a
+   * tree row's expander only selects and toggles.
    */
   activateOn?: "double" | "click";
   /**

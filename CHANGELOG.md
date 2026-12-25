@@ -4,6 +4,7 @@
 
 ### Added
 
+- Single-click activation of tree and table rows with `activateOn: "click"`, as for tiles (the host's choice, MUI-034; asked by an adopter's tags panel). A plain click on a row activates it once it is drawn focused; a click with Ctrl, Shift, Alt or Meta only selects; a click on a tree row's expander only selects and toggles, and never activates; the later clicks of a double click do nothing more. With the default `"double"`, nothing changes. Assisted-by: AI.
 - Every widget of `manyui-core` c61a68e is drawn (the pins move from 1f9c190 to manyui-rs main c61a68e, with `unicode-segmentation` 1.13.3 in the lock), for ClusterConsole's console and Ardoisix's tags panel. The component draws them with the text `manyui-core` gives the terminal renderers, from the host's `labels` (`separator`, `caution`, `critical`, `untrusted`, `unavailable`, the secret entry's speech, and `previousPage` and `nextPage`, English by default):
   - links (MUI-046): a route gives `{"type": "follow"}` through the engine's new `follow` request; an external URL opens in a new tab, `noopener noreferrer`, only if its origin is in the new `externalOrigins` option (none by default), and is otherwise shown as text; both show `label <target>`. A route link is not yet a real link under the console's base, which the component does not know;
   - a status, `label: value (caution)` or `(critical)`, with a tone token (`--manyui-tone-positive`, `--manyui-tone-caution`, `--manyui-tone-critical`); critical is bold, as a warning;

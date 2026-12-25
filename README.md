@@ -35,7 +35,7 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
     - a text entry read-only: its label, the value with its caret, and the error as a warning. Typing into it is a later stage;
     - a drawing area and an instrument as their text equivalent, `name: text`, as the TUI draws them.
   - Keys go through the engine.
-  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile with `activateOn: "click"`. Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander toggles the row.
+  - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile, a tree row or a table row with `activateOn: "click"` (a click with Ctrl, Shift, Alt or Meta only selects). Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander selects and toggles the row, and never activates it.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
 
 ## A product console

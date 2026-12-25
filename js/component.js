@@ -503,18 +503,35 @@ class Component {
       }
     });
     const item = (event) => event.target.closest?.("tr[data-item]")?.dataset.item;
+    // A click selects. With `activateOn: "click"` (the host's choice,
+    // MUI-034), a plain click on a row activates it, once it is drawn
+    // focused (MUI-029); a click with a modifier only selects.
+    const single = this.#options.activateOn === "click";
+    const modified = (event) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+    const onExpander = (event) => event.target.closest?.(".manyui-expander[data-expanded]");
     box.addEventListener("click", (event) => {
       const id = item(event);
       if (id === undefined) return;
-      this.#call({ op: "point", widget: widget.id, item: id });
-      // The expander toggles the row it is on, as Left or Right would.
-      const expander = event.target.closest?.(".manyui-expander[data-expanded]");
-      if (expander && this.#focus[widget.id] === id) {
-        const key = expander.dataset.expanded === "true" ? "left" : "right";
-        this.#call({ op: "key", widget: widget.id, key });
+      const expander = onExpander(event);
+      // The expander toggles the row it is on, as Left or Right would, and
+      // never activates; the later clicks of a double click do nothing more.
+      if (expander) {
+        if (event.detail > 1) return;
+        this.#call({ op: "point", widget: widget.id, item: id });
+        if (this.#focus[widget.id] === id) {
+          const key = expander.dataset.expanded === "true" ? "left" : "right";
+          this.#call({ op: "key", widget: widget.id, key });
+        }
+        return;
       }
+      if (single && !modified(event)) {
+        if (event.detail <= 1) this.#activate(widget.id, id);
+        return;
+      }
+      this.#call({ op: "point", widget: widget.id, item: id });
     });
     box.addEventListener("dblclick", (event) => {
+      if (single || modified(event) || onExpander(event)) return;
       const id = item(event);
       if (id !== undefined) this.#activate(widget.id, id);
     });

@@ -13,4 +13,4 @@ MANYUI_UPDATE_GOLDEN=1 node --test tests/declarations.test.mjs
 git diff tests/golden-dts
 ```
 
-They are tsc's output, with the licence header that `scripts/build-ts.sh` prepends.
+They are tsc's output; the sources' `/*! */` licence header is kept in them, as in the modules.

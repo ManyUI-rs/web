@@ -231,8 +231,9 @@ try {
   });
   await frames();
   const rootEl = host.querySelector(".manyui");
-  const fontSize = parseFloat(getComputedStyle(rootEl).fontSize);
+  // The cell's own font size: its padding in em resolves against it.
   const deep = host.querySelector('tr[data-item="/etc"] td');
+  const fontSize = parseFloat(getComputedStyle(deep).fontSize);
   const indent = parseFloat(getComputedStyle(deep).paddingInlineStart);
   check("compact density is marked", rootEl.dataset.density === "compact");
   check("compact indent is 0.75em a level", Math.abs(indent - fontSize) < 1, `${indent} ${fontSize}`);
@@ -248,8 +249,9 @@ try {
     ] },
   });
   await frames();
-  const normalIndent = parseFloat(getComputedStyle(host.querySelector('tr[data-item="/etc"] td')).paddingInlineStart);
-  check("normal density keeps its indent and marks nothing", !host.querySelector(".manyui").dataset.density && Math.abs(normalIndent - 1.5 * fontSize) < 1, `${normalIndent}`);
+  const normalCell = getComputedStyle(host.querySelector('tr[data-item="/etc"] td'));
+  const normalIndent = parseFloat(normalCell.paddingInlineStart);
+  check("normal density keeps its indent and marks nothing", !host.querySelector(".manyui").dataset.density && Math.abs(normalIndent - 1.5 * parseFloat(normalCell.fontSize)) < 1, `${normalIndent}`);
   normal.unmount();
   let refusedDensity = false;
   try { mount(host, { manyui, density: "tight" }); } catch { refusedDensity = true; }

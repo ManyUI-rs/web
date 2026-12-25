@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Public text holding a control or bidirectional formatting character (such as U+202E, U+200F or U+0007) is refused, as `manyui-cli` and `manyui-tui` refuse it (MUI-043): `show` answers `{"code": "text.control", "widget": …}` (the screen ID for the title), the previous document is dropped and nothing is drawn. The browser would otherwise draw it reordered or invisible. Untrusted lines and untrusted columns stay accepted: they are escaped. A widget the engine does not know is refused the same way, so a later `manyui-core` fails closed. Reported by an adopter's probe. Assisted-by: AI.
+- Public text holding a control or bidirectional formatting character (such as U+202E, U+200F or U+0007) is refused, as `manyui-cli` and `manyui-tui` refuse it (MUI-043): `show` answers `{"code": "text.control", "widget": …}` (the screen ID for the title), the previous document is dropped and nothing is drawn. The browser would otherwise draw it reordered or invisible. Untrusted lines and untrusted columns stay accepted: they are escaped. The check matches every widget without a wildcard, so a new widget in a later `manyui-core` stops the build at the pin bump. Reported by an adopter's probe. Assisted-by: AI.
 
 ### Added
 

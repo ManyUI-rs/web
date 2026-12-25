@@ -12,8 +12,8 @@
 //! against the document shown. Text entries (MUI-048) are drawn read-only
 //! in this stage: no request edits one and no entry event is given.
 use manyui_core::{
-    escape_untrusted, is_bidi_control, Document, FieldValue, IntentError, Interaction, ItemAction, ItemIntent, ListFocus,
-    ListKey, PageStep, Select, TileFocus, TileKey, Widget,
+    escape_untrusted, is_bidi_control, Document, FieldValue, IntentError, Interaction, ItemAction,
+    ItemIntent, ListFocus, ListKey, PageStep, Select, TileFocus, TileKey, Widget,
 };
 use manyui_json::{encode_event, Event, JsonError};
 use serde::Deserialize;
@@ -156,8 +156,8 @@ fn cells_unsafe(document: &Document, widget: &str, cells: &[String]) -> bool {
 
 /// The ID of a widget whose public text holds an unsafe character, or the
 /// screen ID when it is the title. Untrusted lines and columns are escaped,
-/// so they may hold any character. A widget this engine does not know is
-/// refused, so that a later `manyui-core` fails closed.
+/// so they may hold any character. The match has no wildcard arm: a new
+/// widget in a later `manyui-core` stops the build at the pin bump.
 fn unsafe_text(document: &Document) -> Option<String> {
     if unsafe_char(document.title()) {
         return Some(document.screen_id().to_owned());
@@ -166,7 +166,11 @@ fn unsafe_text(document: &Document) -> Option<String> {
     for widget in body.chain(document.footer()) {
         let found = match widget {
             Widget::Group { label, .. }
-            | Widget::Field { label, value: FieldValue::Unknown | FieldValue::NotProvided, .. }
+            | Widget::Field {
+                label,
+                value: FieldValue::Unknown | FieldValue::NotProvided,
+                ..
+            }
             | Widget::Check { label, .. }
             | Widget::Step { label, .. }
             | Widget::Elapsed { label, .. }
@@ -174,25 +178,41 @@ fn unsafe_text(document: &Document) -> Option<String> {
             | Widget::Pager { label, .. }
             | Widget::Untrusted { label, .. }
             | Widget::SecretEntry { label, .. } => unsafe_char(label),
-            Widget::Text { text, .. } | Widget::Muted { text, .. } | Widget::Warning { text, .. } => {
-                unsafe_char(text)
-            }
-            Widget::Field { label, value: FieldValue::Known(value), .. } => {
-                unsafe_char(label) || unsafe_char(value)
-            }
+            Widget::Text { text, .. }
+            | Widget::Muted { text, .. }
+            | Widget::Warning { text, .. } => unsafe_char(text),
+            Widget::Field {
+                label,
+                value: FieldValue::Known(value),
+                ..
+            } => unsafe_char(label) || unsafe_char(value),
             Widget::Choice(choice) => unsafe_char(&choice.label),
             Widget::Slot { .. } => false,
             Widget::Progress { label, unit, .. } => unsafe_char(label) || some_unsafe(unit),
-            Widget::Tree { id, columns, rows, ancestors, .. } => {
+            Widget::Tree {
+                id,
+                columns,
+                rows,
+                ancestors,
+                ..
+            } => {
                 columns.iter().any(|column| unsafe_char(&column.header))
                     || ancestors.iter().any(|label| unsafe_char(label))
-                    || rows.iter().any(|row| cells_unsafe(document, id, &row.cells))
+                    || rows
+                        .iter()
+                        .any(|row| cells_unsafe(document, id, &row.cells))
             }
-            Widget::Table { id, columns, rows, .. } => {
+            Widget::Table {
+                id, columns, rows, ..
+            } => {
                 columns.iter().any(|column| unsafe_char(&column.header))
-                    || rows.iter().any(|row| cells_unsafe(document, id, &row.cells))
+                    || rows
+                        .iter()
+                        .any(|row| cells_unsafe(document, id, &row.cells))
             }
-            Widget::Tiles { tiles, fallback, .. } => {
+            Widget::Tiles {
+                tiles, fallback, ..
+            } => {
                 unsafe_char(fallback)
                     || tiles
                         .iter()
@@ -203,13 +223,18 @@ fn unsafe_text(document: &Document) -> Option<String> {
                 unsafe_char(label) || options.iter().any(|option| unsafe_char(&option.label))
             }
             Widget::Drawing { name, text, .. } => unsafe_char(name) || unsafe_char(text),
-            Widget::Instrument { name, text, display, .. } => {
-                unsafe_char(name) || unsafe_char(text) || some_unsafe(display)
-            }
-            Widget::TextEntry { label, value, error, .. } => {
-                unsafe_char(label) || unsafe_char(value) || some_unsafe(error)
-            }
-            _ => true,
+            Widget::Instrument {
+                name,
+                text,
+                display,
+                ..
+            } => unsafe_char(name) || unsafe_char(text) || some_unsafe(display),
+            Widget::TextEntry {
+                label,
+                value,
+                error,
+                ..
+            } => unsafe_char(label) || unsafe_char(value) || some_unsafe(error),
         };
         if found {
             return Some(widget.id().to_owned());

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+
 // A product console in a page (MUI-038 to MUI-044): the host of a
 // product's console engine, compiled to WebAssembly with manyui-app's
 // `export_engine!`. The engine turns API answers into views and intents
@@ -10,24 +13,38 @@
 // is checked here again: routes come from product data and from links
 // anyone can craft.
 import { mount } from "./component.js";
+import type { Labels } from "./component.js";
+import type { ManyUI } from "./engine.js";
+import type { Event as Intent } from "./engine.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** Width classes, in CSS pixels (MUI-044). */
-export const COMPACT_BELOW = 600;
-export const EXPANDED_FROM = 960;
+export const COMPACT_BELOW: 600 = 600;
+export const EXPANDED_FROM: 960 = 960;
 
-/** The largest response body given to an engine, by default. */
-export const MAX_BODY_BYTES = 4 << 20;
+/** The default largest response body: 4 MiB. */
+export const MAX_BODY_BYTES: number = 4 << 20;
 
-export function widthClass(width) {
+export type WidthClass = "compact" | "medium" | "expanded";
+
+export function widthClass(width: number): WidthClass {
   if (width < COMPACT_BELOW) return "compact";
   if (width < EXPANDED_FROM) return "medium";
   return "expanded";
 }
 
-export const CONSOLE_LABELS = {
+export interface ConsoleLabels {
+  menu: string;
+  navigation: string;
+  stale: string;
+  signIn: string;
+  refused: string;
+  unreachable: string;
+}
+
+export const CONSOLE_LABELS: ConsoleLabels = {
   menu: "Menu",
   navigation: "Sections",
   stale: "This view has not been updated for a while.",
@@ -41,20 +58,22 @@ export const CONSOLE_LABELS = {
 // allowed, as in manyui-app's ApiPath.
 const FORBIDDEN = /[\u0000- \u007f-\u009f\\;?#]/u;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
-const BIDI = /[‪-‮⁦-⁩‎‏؜]/u;
+// Embeddings and overrides (U+202A to U+202E), isolates (U+2066 to
+// U+2069), and the marks LRM, RLM and ALM.
+const BIDI = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;
 
-function dotSegment(segment) {
+function dotSegment(segment: string): boolean {
   const lower = segment.toLowerCase().replaceAll("%2e", ".");
   return lower === "." || lower === "..";
 }
 
 /** Whether `path` may be requested under the API base (MUI-039). */
-export function checkPath(path) {
+export function checkPath(path: string): boolean {
   if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return false;
   if (path.length > 4096 || FORBIDDEN.test(path) || BIDI.test(path)) return false;
   if (/%(2f|5c|25)/i.test(path)) return false;
   for (const segment of path.split("/").slice(1)) {
-    let decoded;
+    let decoded: string;
     try {
       decoded = decodeURIComponent(segment);
     } catch {
@@ -66,11 +85,11 @@ export function checkPath(path) {
 }
 
 /**
- * Whether `route` may be used (MUI-040): relative to the console's base,
- * with no dot segment or encoded separator in its path, no control,
- * bidirectional character, space, backslash or `#`. As manyui-app's Route.
+ * Whether `route` may be used (MUI-040), as manyui-app's Route: relative
+ * (no leading "/"), no dot segment or encoded separator in its path, no
+ * control, bidirectional character, raw space, backslash or "#".
  */
-export function checkRoute(route) {
+export function checkRoute(route: string): boolean {
   if (typeof route !== "string" || route.length === 0 || route.length > 2048) return false;
   if (/[\u0000- \u007f-\u009f\\#]/u.test(route) || BIDI.test(route)) return false;
   const path = route.split("?")[0];
@@ -81,18 +100,15 @@ export function checkRoute(route) {
   return true;
 }
 
-function checkBase(base, name) {
+function checkBase(base: string, name: string): string {
   if (typeof base !== "string" || !base.startsWith("/") || base.startsWith("//") || !base.endsWith("/") || !checkPath(base)) {
     throw new Error(`manyui-app: ${name} must be an absolute path ending in "/"`);
   }
   return base;
 }
 
-/**
- * The URL of `path` under `base`, kept to the page's origin and the base's
- * path prefix, or null.
- */
-export function apiUrl(base, path, query = []) {
+/** `path` under `base`, kept to this origin and the base's prefix, or null. */
+export function apiUrl(base: string, path: string, query: [string, string][] = []): URL | null {
   if (!checkPath(path)) return null;
   const root = new URL(base, location.href);
   if (root.origin !== location.origin) return null;
@@ -103,8 +119,8 @@ export function apiUrl(base, path, query = []) {
   return url;
 }
 
-/** The URL of `route` under `consoleBase`, on this origin, or null. */
-export function routeUrl(consoleBase, route) {
+/** `route` under `consoleBase`, on this origin, or null. */
+export function routeUrl(consoleBase: string, route: string): URL | null {
   if (!checkRoute(route)) return null;
   const base = new URL(consoleBase, location.origin);
   const url = new URL(route, base);
@@ -112,27 +128,111 @@ export function routeUrl(consoleBase, route) {
   return url;
 }
 
-async function instantiate(source) {
+// What a console engine exports (manyui-app's `export_engine!`), and the
+// JSON of manyui-app/1 it reads and answers (manyui-app's json.rs). The
+// engine is the product's: its answers are checked here before use.
+
+interface EngineExports {
+  memory: WebAssembly.Memory;
+  manyui_app_alloc(length: number): number;
+  manyui_app_free(ptr: number, length: number): void;
+  manyui_app_call(ptr: number, length: number): number;
+  manyui_app_answer(): number;
+}
+
+type Query = [string, string][];
+
+interface ApiRequest {
+  id: number;
+  method: string;
+  path: string;
+  query: Query;
+  body: string | null;
+}
+
+interface PollEffect {
+  type: "subscribe";
+  kind: "poll";
+  id: number;
+  request: ApiRequest;
+  periodMs: number;
+}
+
+interface StreamEffect {
+  type: "subscribe";
+  kind: "stream";
+  id: number;
+  path: string;
+  query: Query;
+  events: string[];
+  resume: string | null;
+  resumeQuery: string | null;
+}
+
+type Effect =
+  | ({ type: "request" } & ApiRequest)
+  | PollEffect
+  | StreamEffect
+  | { type: "unsubscribe"; id: number }
+  | { type: "resumeAt"; subscription: number; resume: string }
+  | { type: "redraw" }
+  | { type: "navigate" | "replace"; route: string }
+  | { type: "signIn" }
+  | { type: "handOff"; path: string; label: string };
+
+interface View {
+  route: string;
+  navigation: { route: string; label: string; current: boolean }[];
+  staleAfterMs: number | null;
+  document: Record<string, unknown>;
+}
+
+type AppAnswer =
+  | { ok: true; effects: Effect[]; view?: View }
+  | { ok: false; error: { code: string } };
+
+type AppCall =
+  | { call: "open"; route: string }
+  | { call: "response"; request: number; status: number; body: string }
+  | { call: "event"; subscription: number; event: string; data: string; id: string | null }
+  | { call: "intent"; intent: Intent | { type: "navigate"; route: string } };
+
+interface PollState {
+  stopped: boolean;
+  timer: number | undefined;
+  stop(): void;
+}
+
+interface StreamState {
+  resume: string | null;
+  source: EventSource | null;
+  retry: number | undefined;
+  stopped: boolean;
+  delay: number;
+  stop(): void;
+}
+
+async function instantiate(source: ConsoleOptions["engine"]): Promise<WebAssembly.Instance> {
   if (source instanceof WebAssembly.Module) return WebAssembly.instantiate(source, {});
   if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
-    return (await WebAssembly.instantiate(source, {})).instance;
+    return (await WebAssembly.instantiate(source as BufferSource, {})).instance;
   }
   const response = source instanceof Response ? source : await fetch(source);
   if (!response.ok) throw new Error(`manyui-app: fetching the engine failed (${response.status})`);
   return (await WebAssembly.instantiateStreaming(response, {})).instance;
 }
 
-function element(tag, className, text) {
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A body read up to `limit` bytes, null past it, undefined if not UTF-8. */
-async function readCapped(response, limit) {
+async function readCapped(response: Response, limit: number): Promise<string | null | undefined> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > limit) {
     response.body?.cancel();
@@ -140,11 +240,12 @@ async function readCapped(response, limit) {
   }
   if (!response.body) return "";
   const reader = response.body.getReader();
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const read = await reader.read();
+    if (read.done) break;
+    const value = read.value;
     size += value.length;
     if (size > limit) {
       reader.cancel();
@@ -165,33 +266,72 @@ async function readCapped(response, limit) {
   }
 }
 
-function json(response) {
+function json(response: Response): boolean {
   const type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   return type === "application/json" || type.endsWith("+json");
 }
 
 /** The longest wait between two polls: 5 minutes. */
-export const MAX_POLL_DELAY_MS = 300000;
+export const MAX_POLL_DELAY_MS: number = 300000;
 
 /**
  * The wait before the next poll, in milliseconds: the period after an
  * answer, else what Retry-After says or twice the last wait, never below
  * the period and never above MAX_POLL_DELAY_MS (unless the period is).
  */
-export function pollDelay(period, previous, failed, retryAfterMs = null) {
+export function pollDelay(period: number, previous: number, failed: boolean, retryAfterMs: number | null = null): number {
   if (!failed) return period;
   const wanted = retryAfterMs ?? previous * 2;
   return Math.max(period, Math.min(wanted, MAX_POLL_DELAY_MS));
 }
 
 /** Seconds or an HTTP date in `Retry-After`, in milliseconds, or null. */
-function retryAfter(response) {
+function retryAfter(response: Response): number | null {
   const value = response.headers.get("retry-after")?.trim();
   if (!value) return null;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
   const date = Date.parse(value);
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+}
+
+export interface ConsoleOptions {
+  /** The `web` module from `init`. */
+  manyui: ManyUI;
+  /** The product engine's .wasm, built with `manyui_app::export_engine!`. */
+  engine: string | URL | Response | BufferSource | WebAssembly.Module;
+  /** The product API's base on this origin; default "/". Bases start and end with "/". */
+  apiBase?: string;
+  /** The URL path routes live under; default "/". */
+  consoleBase?: string;
+  /**
+   * Where hand-offs go on this origin, outside `consoleBase`. Without it,
+   * hand-offs are refused. A hand-off is followed only in answer to an intent.
+   */
+  webBase?: string;
+  /** The route when the URL holds none, or one that is refused. */
+  initialRoute?: string;
+  /** Headers on every request but GET: the product's CSRF header. */
+  writeHeaders?: Record<string, string>;
+  /** The largest response body, in bytes; default MAX_BODY_BYTES. Larger or non-JSON bodies reach the engine as status 0. */
+  maxBodyBytes?: number;
+  /** The product answered 401. */
+  onSignIn?: () => void;
+  /**
+   * Codes: "route", "path", "too-large", "content-type", "encoding", "hand-off",
+   * "engine" (the engine trapped: the console stops), or a manyui-app/1 error.
+   */
+  onError?: (error: { code: string; detail?: string }) => void;
+  labels?: Partial<Labels>;
+  consoleLabels?: Partial<ConsoleLabels>;
+  activateOn?: "double" | "click";
+}
+
+export interface Console {
+  open(route: string): void;
+  widthClass(): WidthClass;
+  /** Stop requests and streams and remove the console; idempotent. */
+  unmount(): void;
 }
 
 /**
@@ -211,7 +351,7 @@ function retryAfter(response) {
  * answer without redirects, which EventSource cannot refuse.
  * Returns `{open(route), widthClass(), unmount()}`.
  */
-export async function mountConsole(root, options) {
+export async function mountConsole(root: HTMLElement, options: ConsoleOptions): Promise<Console> {
   const consoleBase = checkBase(options.consoleBase ?? "/", "consoleBase");
   const apiBase = checkBase(options.apiBase ?? "/", "apiBase");
   const webBase = options.webBase === undefined ? null : checkBase(options.webBase, "webBase");
@@ -223,12 +363,13 @@ export async function mountConsole(root, options) {
   if (initialRoute !== null && !checkRoute(initialRoute)) throw new Error("manyui-app: initialRoute is refused");
   const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
   const instance = await instantiate(options.engine);
-  const exports = instance.exports;
+  // The engine's own exports, as `export_engine!` declares them.
+  const exports = instance.exports as unknown as EngineExports;
   const labels = { ...CONSOLE_LABELS, ...options.consoleLabels };
   const writeHeaders = options.writeHeaders ?? {};
-  const subscriptions = new Map();
+  const subscriptions = new Map<number, PollState | StreamState>();
   let drawnAt = 0;
-  let staleAfter = null;
+  let staleAfter: number | null = null;
   let mounted = true;
   let broken = false;
 
@@ -255,7 +396,7 @@ export async function mountConsole(root, options) {
   frame.append(bar, nav, main);
   root.append(frame);
 
-  const setMenu = (open) => {
+  const setMenu = (open: boolean) => {
     menu.setAttribute("aria-expanded", String(open));
     frame.classList.toggle("manyui-console-open", open);
   };
@@ -272,7 +413,7 @@ export async function mountConsole(root, options) {
   observer.observe(root);
   classify();
 
-  const show = (text) => {
+  const show = (text: string) => {
     notice.textContent = text;
     notice.hidden = !text;
   };
@@ -283,9 +424,9 @@ export async function mountConsole(root, options) {
 
   // One call to the engine, in manyui-app/1. An engine that traps may have
   // lost its state: the console stops and says so.
-  const call = (request) => {
+  const call = (request: AppCall): void => {
     if (broken || !mounted) return;
-    let answer;
+    let answer: AppAnswer;
     try {
       const bytes = encoder.encode(JSON.stringify(request));
       const ptr = exports.manyui_app_alloc(bytes.length);
@@ -303,7 +444,8 @@ export async function mountConsole(root, options) {
       broken = true;
       stopAll();
       show(labels.refused);
-      options.onError?.({ code: "engine", detail: String(error?.message ?? error) });
+      const message = typeof error === "object" && error !== null && "message" in error ? error.message : undefined;
+      options.onError?.({ code: "engine", detail: String(message ?? error) });
       return;
     }
     if (!answer.ok) {
@@ -328,15 +470,15 @@ export async function mountConsole(root, options) {
     onIntent: (event) => call({ call: "intent", intent: event }),
   });
 
-  const routeOf = () => {
+  const routeOf = (): string | null => {
     const path = location.pathname + location.search;
     if (!path.startsWith(consoleBase)) return initialRoute;
     const route = path.slice(consoleBase.length);
     return checkRoute(route) ? route : initialRoute;
   };
 
-  function draw(view) {
-    const entries = [];
+  function draw(view: View): void {
+    const entries: HTMLLIElement[] = [];
     for (const entry of view.navigation) {
       const url = routeUrl(consoleBase, entry.route);
       if (!url) {
@@ -364,18 +506,18 @@ export async function mountConsole(root, options) {
 
   // Perform a request; give the engine its answer. Returns the status (0
   // for no answer) and the response, for a poll to pace itself.
-  async function perform(request) {
+  async function perform(request: ApiRequest): Promise<{ status: number; response: Response | null }> {
     const url = apiUrl(apiBase, request.path, request.query);
     if (!url) {
       options.onError?.({ code: "path" });
       return { status: 0, response: null };
     }
-    const headers = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json" };
     if (request.method !== "GET") Object.assign(headers, writeHeaders);
     if (request.body !== null) headers["Content-Type"] = "application/json";
     let status = 0;
     let body = "";
-    let response = null;
+    let response: Response | null = null;
     try {
       // No redirect is followed (one to another origin would carry the
       // session), and nothing is cached: answers hold product data.
@@ -411,14 +553,21 @@ export async function mountConsole(root, options) {
   // A poll: one request at a time, paused while the page is hidden, slower
   // on 429, 5xx and network errors (as Retry-After says, else doubling,
   // between the period and 5 minutes), stopped on 401 and 403 (MUI-041).
-  function poll(effect) {
+  function poll(effect: PollEffect): void {
     const period = Math.max(effect.periodMs, 1000);
-    const state = { stopped: false, timer: null };
+    const state: PollState = {
+      stopped: false,
+      timer: undefined,
+      stop() {
+        state.stopped = true;
+        clearTimeout(state.timer);
+      },
+    };
     let delay = period;
     const visible = () =>
       document.visibilityState !== "hidden"
         ? Promise.resolve()
-        : new Promise((resolve) => document.addEventListener("visibilitychange", function wait() {
+        : new Promise<void>((resolve) => document.addEventListener("visibilitychange", function wait() {
             if (document.visibilityState !== "hidden") {
               document.removeEventListener("visibilitychange", wait);
               resolve();
@@ -440,18 +589,25 @@ export async function mountConsole(root, options) {
       if (delay > period && notice.hidden) show(labels.stale);
       state.timer = setTimeout(run, delay);
     };
-    state.stop = () => {
-      state.stopped = true;
-      clearTimeout(state.timer);
-    };
     subscriptions.set(effect.id, state);
     state.timer = setTimeout(run, period);
   }
 
-  function stream(effect) {
-    const state = { resume: effect.resume, source: null, retry: null, stopped: false, delay: 1000 };
+  function stream(effect: StreamEffect): void {
+    const state: StreamState = {
+      resume: effect.resume,
+      source: null,
+      retry: undefined,
+      stopped: false,
+      delay: 1000,
+      stop() {
+        state.stopped = true;
+        state.source?.close();
+        clearTimeout(state.retry);
+      },
+    };
     const connect = () => {
-      const query = [...effect.query];
+      const query: Query = [...effect.query];
       if (effect.resumeQuery && state.resume !== null) query.push([effect.resumeQuery, state.resume]);
       const url = apiUrl(apiBase, effect.path, query);
       if (!url) {
@@ -465,14 +621,16 @@ export async function mountConsole(root, options) {
         source.addEventListener(name, (message) => {
           if (!(message instanceof MessageEvent)) return;
           state.delay = 1000;
-          if (message.data.length > maxBody) {
+          // An event stream's data is always text.
+          const data: string = message.data;
+          if (data.length > maxBody) {
             options.onError?.({ code: "too-large" });
             return;
           }
           // The event's own ID, where the product sends one; an engine
           // reading the point in the data answers with resumeAt.
           if (message.lastEventId) state.resume = message.lastEventId;
-          call({ call: "event", subscription: effect.id, event: name, data: message.data, id: message.lastEventId || null });
+          call({ call: "event", subscription: effect.id, event: name, data, id: message.lastEventId || null });
         });
       }
       source.onerror = () => {
@@ -484,21 +642,16 @@ export async function mountConsole(root, options) {
         state.delay = Math.min(state.delay * 2, 30000);
       };
     };
-    state.stop = () => {
-      state.stopped = true;
-      state.source?.close();
-      clearTimeout(state.retry);
-    };
     subscriptions.set(effect.id, state);
     connect();
   }
 
-  function unsubscribe(id) {
+  function unsubscribe(id: number): void {
     subscriptions.get(id)?.stop();
     subscriptions.delete(id);
   }
 
-  function go(route, replace) {
+  function go(route: string, replace: boolean): void {
     const url = routeUrl(consoleBase, route);
     if (!url) {
       options.onError?.({ code: "route" });
@@ -509,7 +662,7 @@ export async function mountConsole(root, options) {
     call({ call: "open", route });
   }
 
-  function apply(effect, gesture) {
+  function apply(effect: Effect, gesture: boolean): void {
     switch (effect.type) {
       case "request":
         perform(effect);
@@ -566,7 +719,7 @@ export async function mountConsole(root, options) {
     }
   }, 1000);
 
-  const open = (route) => {
+  const open = (route: string) => {
     if (checkRoute(route)) call({ call: "open", route });
     else options.onError?.({ code: "route" });
   };
@@ -575,7 +728,8 @@ export async function mountConsole(root, options) {
 
   return {
     open,
-    widthClass: () => frame.dataset.width,
+    // Set when mounted, by `classify`.
+    widthClass: () => frame.dataset.width as WidthClass,
     unmount() {
       if (!mounted) return;
       mounted = false;

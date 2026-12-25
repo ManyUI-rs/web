@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+
 // The ManyUI `web` component: draws a validated document in an element and
 // turns keys and pointers into `manyui-intent/1` events through the engine
 // (MUI-033, MUI-034). It executes nothing, opens no connection and keeps
@@ -20,13 +23,49 @@
 // escaped them with manyui-core, from the copy of the document it answers
 // in `display` (UT-02). The root carries the document's `dir` and `lang`.
 
+import type { Event, ManyUI, Refusal } from "./engine.js";
+import type { Answer, Engine, Focus, ListKeyName, Request, TileKeyName, Untrusted } from "./engine.js";
+
+export interface Size {
+  /** The element's size, in CSS pixels. */
+  width: number;
+  height: number;
+  devicePixelRatio: number;
+  /** The size a tiles widget gets: lay tiles out for it (MUI-037). */
+  tiles: { width: number; height: number };
+}
+
+export interface Labels {
+  warning: string;
+  unknown: string;
+  notProvided: string;
+  check: Record<"passed" | "failed" | "skipped" | "pending", string>;
+  step: Record<"started" | "done" | "failed", string>;
+  equivalent: string;
+  /** As manyui-core's `Labels` (MUI-046 to MUI-049). */
+  separator: string;
+  caution: string;
+  critical: string;
+  untrusted: string;
+  unavailable: string;
+  maskedField: string;
+  firstOfTwo: string;
+  confirmation: string;
+  empty: string;
+  character: string;
+  characters: string;
+  /** The accessible names of a pager's `<` and `>`. */
+  previousPage: string;
+  nextPage: string;
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 const GRID = 10000;
 /** As manyui-core's `SECRET_MASK_DRAWN`. */
 const SECRET_MASK_DRAWN = 65536;
 
 /** Default English labels; the host may replace any of them. */
-export const LABELS = {
+export const LABELS: Labels = {
   warning: "Warning:",
   unknown: "Unknown",
   notProvided: "Not provided",
@@ -50,6 +89,188 @@ export const LABELS = {
   nextPage: "Next page",
 };
 
+export interface Options {
+  /** The module returned by `init`. */
+  manyui: ManyUI;
+  /** Every event, to check against the document shown and decide on. */
+  onIntent?: (event: Event) => void;
+  /** When mounted and on every resize. */
+  onSize?: (size: Size) => void;
+  /** Why a document was refused: nothing is drawn. */
+  onError?: (refusal: Refusal) => void;
+  labels?: Partial<Labels>;
+  /**
+   * How a pointer opens a tile or a tree or table row: "double" (the
+   * default) selects on a click and activates on a double click; "click"
+   * activates on a single click, once the selection is drawn (MUI-034).
+   * A click with Ctrl, Shift, Alt or Meta only selects, and a click on a
+   * tree row's expander only selects and toggles.
+   */
+  activateOn?: "double" | "click";
+  /**
+   * Origins, such as "https://docs.example", whose external links open in
+   * a new tab (MUI-040, MUI-046). Any other external link is shown as text
+   * only. None by default.
+   */
+  externalOrigins?: Iterable<string>;
+  /**
+   * Whether the document's title is shown (the default). When false, it is
+   * hidden visually and kept for screen readers, for a host whose own
+   * heading already names the panel.
+   */
+  showTitle?: boolean;
+  /**
+   * "normal" (the default) or "compact": tighter tree and table rows, a
+   * smaller indent and a tinted focused row, for a narrow side panel.
+   */
+  density?: "normal" | "compact";
+}
+
+export interface Component {
+  /** Draw a document, for instance each revision; false if refused. */
+  render(document: string | object): boolean;
+  /** The size a tiles widget gets, in CSS pixels. */
+  tilesSize(): { width: number; height: number };
+  /** Remove everything; idempotent, so StrictMode can mount twice. */
+  unmount(): void;
+}
+
+// The document as the component reads it: `manyui-document/1`
+// (manyui-document-1.schema.json), already validated by the engine, so
+// only the fields drawn are typed here.
+
+type Tone = string | { category: number };
+
+interface Tile {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  tone: Tone;
+  frame: boolean;
+  label?: string;
+  detail?: string;
+}
+
+interface Column {
+  header: string;
+  align: "start" | "end";
+}
+
+/** A tree's or a table's row; only a tree's rows have a depth. */
+interface Row {
+  id: string;
+  cells: string[];
+  depth?: number;
+  expandable?: boolean;
+  expanded?: boolean;
+}
+
+interface ListWidget {
+  type: "tree" | "table";
+  id: string;
+  columns: Column[];
+  rows: Row[];
+  window?: { offset: number; total: number };
+  ancestors?: string[];
+  sort?: { column: number; direction: "ascending" | "descending" };
+}
+
+interface TilesWidget {
+  type: "tiles";
+  id: string;
+  equivalent: string;
+  tiles: Tile[];
+  shading?: "flat" | "cushion";
+  fallback?: string;
+}
+
+interface LinkWidget {
+  type: "link";
+  id: string;
+  label: string;
+  target: { route: string } | { external: string };
+}
+
+interface FilterWidget {
+  type: "filter";
+  id: string;
+  applies_to: string;
+  label: string;
+  options: { id: string; label: string }[];
+  selected?: string;
+}
+
+interface PagerWidget {
+  type: "pager";
+  id: string;
+  applies_to: string;
+  label: string;
+  previous: boolean;
+  next: boolean;
+}
+
+interface SecretEntryWidget {
+  type: "secret_entry";
+  id: string;
+  label: string;
+  repeat?: "first" | "second";
+  length: number;
+  cursor: boolean;
+}
+
+interface TextEntryWidget {
+  type: "text_entry";
+  id: string;
+  label: string;
+  value: string;
+  caret: number;
+  enabled: boolean;
+  error?: string;
+}
+
+type Widget =
+  | { type: "group"; id: string; label: string; children: Widget[] }
+  | { type: "text" | "muted" | "warning"; id: string; text: string }
+  | { type: "field"; id: string; label: string; value: { known: string } | string }
+  | { type: "check"; id: string; label: string; state: "passed" | "failed" | "skipped" | "pending" }
+  | { type: "step"; id: string; label: string; state: "started" | "done" | "failed" }
+  | { type: "elapsed"; id: string; label: string; seconds: number; running: boolean }
+  | { type: "progress"; id: string; label: string; done: number; total?: number; unit?: string }
+  | { type: "choice"; id: string; label: string; enabled: boolean }
+  | ListWidget
+  | TilesWidget
+  | LinkWidget
+  | { type: "status"; id: string; label: string; value: string; tone: string }
+  | FilterWidget
+  | PagerWidget
+  | { type: "untrusted"; id: string; label: string }
+  | SecretEntryWidget
+  | TextEntryWidget
+  | { type: "drawing"; id: string; name: string; text: string }
+  | { type: "instrument"; id: string; kind: string; name: string; text: string };
+
+interface DrawnDocument {
+  title: string;
+  dir?: string;
+  lang?: string;
+  root: Widget;
+  footer?: Widget[];
+}
+
+/** What a part of the drawing holds: renderer text, or isolated document text. */
+type Part = string | Node;
+
+/** The options a mounted component keeps. */
+interface Settings {
+  onIntent?: (event: Event) => void;
+  onSize?: (size: Size) => void;
+  onError?: (refusal: Refusal) => void;
+  activateOn: "double" | "click";
+  showTitle: boolean;
+}
+
 let uid = 0;
 
 /**
@@ -61,35 +282,38 @@ let uid = 0;
  * are the origins, such as "https://docs.example", whose external links
  * open (MUI-040, MUI-046); any other external link is shown as text only.
  */
-export function mount(element, options) {
-  return new Component(element, options);
+export function mount(element: HTMLElement, options: Options): Component {
+  return new MountedComponent(element, options);
 }
 
-class Component {
-  #element;
-  #engine;
-  #options;
-  #labels;
-  #root;
-  #probe;
-  #observer;
+class MountedComponent implements Component {
+  #element: HTMLElement;
+  #engine: Engine;
+  #options: Settings;
+  #labels: Labels;
+  #root: HTMLDivElement;
+  #probe: HTMLDivElement;
+  /** The tiles area in the probe, measured. */
+  #area: HTMLDivElement;
+  #observer: ResizeObserver;
   #id = `manyui-${++uid}`;
   /** The document drawn, parsed, and the focus drawn with it. */
-  #document = null;
-  #focus = {};
+  #document: DrawnDocument | null = null;
+  #focus: Focus = {};
   /** Untrusted text of the document drawn, as the engine escaped it. */
-  #untrusted = {};
+  #untrusted: Untrusted = {};
   /** Origins whose external links open. */
-  #origins;
+  #origins: Set<string>;
   #frame = 0;
   /** An activation waiting for its target to be drawn (MUI-029). */
-  #pending = null;
+  #pending: { widget: string; item: string | null } | null = null;
   #lastSize = "";
   #mounted = true;
   /** Per collection drawn: move its drawn focus without a full redraw. */
-  #refocus = new Map();
+  #refocus = new Map<string, (item: string | null) => void>();
 
-  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal" } = {}) {
+  // Partial: a script without types may give no options at all.
+  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal" }: Partial<Options> = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -133,6 +357,7 @@ class Component {
     this.#probe.setAttribute("aria-hidden", "true");
     const area = document.createElement("div");
     area.className = "manyui-tiles";
+    this.#area = area;
     this.#probe.append(area);
     element.append(this.#root, this.#probe);
     this.#observer = new ResizeObserver(() => this.#resized());
@@ -142,8 +367,8 @@ class Component {
   }
 
   /** The size a tiles widget gets, in CSS pixels. */
-  tilesSize() {
-    const box = this.#probe.firstChild.getBoundingClientRect();
+  tilesSize(): { width: number; height: number } {
+    const box = this.#area.getBoundingClientRect();
     return { width: Math.round(box.width), height: Math.round(box.height) };
   }
 
@@ -151,7 +376,7 @@ class Component {
    * Draw a `manyui-document/1` document (a string or an object), for
    * instance each new revision. A refused document leaves nothing drawn.
    */
-  render(json) {
+  render(json: string | object): boolean {
     if (!this.#mounted) {
       return false;
     }
@@ -168,8 +393,9 @@ class Component {
       return false;
     }
     // The engine's copy when a text must be drawn escaped (MUI-057); IDs,
-    // routes and URLs are the same in both.
-    this.#document = answer.display ?? JSON.parse(text);
+    // routes and URLs are the same in both. The engine validated it.
+    const shown: unknown = answer.display ?? JSON.parse(text);
+    this.#document = shown as DrawnDocument;
     this.#focus = answer.focus;
     this.#untrusted = answer.untrusted ?? {};
     this.#pending = null;
@@ -178,7 +404,7 @@ class Component {
   }
 
   /** Remove everything this component added; idempotent. */
-  unmount() {
+  unmount(): void {
     if (!this.#mounted) {
       return;
     }
@@ -192,12 +418,12 @@ class Component {
     this.#untrusted = {};
   }
 
-  #resized() {
+  #resized(): void {
     if (!this.#mounted) {
       return;
     }
     const box = this.#element.getBoundingClientRect();
-    const size = {
+    const size: Size = {
       width: Math.round(box.width),
       height: Math.round(box.height),
       devicePixelRatio: globalThis.devicePixelRatio ?? 1,
@@ -215,7 +441,7 @@ class Component {
   }
 
   /** Send a request; emit its event; redraw when focus moved. */
-  #call(request) {
+  #call(request: Request): Answer | null {
     if (!this.#document) {
       return null;
     }
@@ -242,7 +468,7 @@ class Component {
   }
 
   /** Activate `item` of `widget` once it is drawn focused (MUI-029). */
-  #activate(widget, item) {
+  #activate(widget: string, item: string): void {
     this.#call({ op: "point", widget, item });
     if (this.#frame) {
       this.#pending = { widget, item };
@@ -257,7 +483,7 @@ class Component {
    * (MUI-029). A new document, or another move, drops it. With nothing
    * focused there is nothing to wait for: the engine answers at once.
    */
-  #activateKey(widget) {
+  #activateKey(widget: string): void {
     const item = this.#focus[widget];
     if (this.#frame && item !== undefined) {
       this.#pending = { widget, item };
@@ -266,14 +492,20 @@ class Component {
     }
   }
 
-  #draw() {
+  #draw(): void {
     const doc = this.#document;
+    if (!doc) {
+      return;
+    }
     // Keep keyboard focus on the same widget, and the same part of it (a
     // filter's option, a pager's move), across redraws.
-    const active = this.#root.contains(document.activeElement)
-      ? document.activeElement.dataset.widget
-      : null;
-    const part = active ? document.activeElement.dataset.part : undefined;
+    const focused = document.activeElement;
+    const within =
+      (focused instanceof HTMLElement || focused instanceof SVGElement) && this.#root.contains(focused)
+        ? focused
+        : null;
+    const active = within ? within.dataset.widget : null;
+    const part = active && within ? within.dataset.part : undefined;
     const body = document.createElement("div");
     body.className = "manyui-body";
     body.append(this.#widget(doc.root));
@@ -289,19 +521,20 @@ class Component {
     title.append(bdi(doc.title));
     // The screen's base direction and language, when the document sets
     // them; otherwise those of the page (MUI-057).
-    for (const name of ["dir", "lang"]) {
-      if (doc[name] === undefined) {
+    for (const name of ["dir", "lang"] as const) {
+      const value = doc[name];
+      if (value === undefined) {
         this.#root.removeAttribute(name);
       } else {
-        this.#root.setAttribute(name, doc[name]);
+        this.#root.setAttribute(name, value);
       }
     }
     this.#root.replaceChildren(title, body, footer);
     if (active) {
       const same = part === undefined ? "" : `[data-part="${CSS.escape(part)}"]`;
       (
-        this.#root.querySelector(`[data-widget="${CSS.escape(active)}"]${same}`) ??
-        this.#root.querySelector(`[data-widget="${CSS.escape(active)}"]`)
+        this.#root.querySelector<HTMLElement | SVGElement>(`[data-widget="${CSS.escape(active)}"]${same}`) ??
+        this.#root.querySelector<HTMLElement | SVGElement>(`[data-widget="${CSS.escape(active)}"]`)
       )?.focus({ preventScroll: true });
     }
     for (const row of this.#root.querySelectorAll(".manyui-focused")) {
@@ -311,7 +544,7 @@ class Component {
   }
 
   /** Once the current drawing is painted, activation may act (MUI-029). */
-  #painted() {
+  #painted(): void {
     cancelAnimationFrame(this.#frame);
     this.#frame = requestAnimationFrame(() => {
       this.#frame = requestAnimationFrame(() => {
@@ -329,11 +562,15 @@ class Component {
     });
   }
 
-  #widget(widget) {
+  #widget(widget: Widget): HTMLElement {
     const labels = this.#labels;
     // An element holding `parts`: strings are the renderer's own text,
     // nodes are document text already isolated (`bdi`).
-    const el = (tag, className, ...parts) => {
+    const el = <K extends keyof HTMLElementTagNameMap>(
+      tag: K,
+      className?: string | null,
+      ...parts: Part[]
+    ): HTMLElementTagNameMap[K] => {
       const node = document.createElement(tag);
       if (className) node.className = className;
       node.append(...parts);
@@ -422,7 +659,8 @@ class Component {
         heading.id = `${this.#id}-${widget.id}-label`;
         section.setAttribute("aria-labelledby", heading.id);
         section.append(heading);
-        for (const line of this.#untrusted[widget.id]?.lines ?? []) {
+        const escaped = this.#untrusted[widget.id];
+        for (const line of escaped && "lines" in escaped ? escaped.lines : []) {
           section.append(el("p", "manyui-untrusted-line", bdi(line)));
         }
         return section;
@@ -455,12 +693,14 @@ class Component {
     }
   }
 
-  #list(widget) {
+  #list(widget: ListWidget): HTMLElement {
     const tree = widget.type === "tree";
     const focused = this.#focus[widget.id];
     // Untrusted columns: headers marked, cells as the engine escaped them
     // (MUI-046), by column index then row.
-    const untrusted = this.#untrusted[widget.id]?.columns ?? {};
+    const escapedColumns = this.#untrusted[widget.id];
+    const untrusted: Record<string, string[]> =
+      escapedColumns && "columns" in escapedColumns ? escapedColumns.columns : {};
     const box = document.createElement("div");
     box.className = `manyui-list manyui-${widget.type}`;
     box.tabIndex = 0;
@@ -486,21 +726,23 @@ class Component {
         th.append(` (${this.#labels.untrusted})`);
         th.classList.add("manyui-untrusted-header");
       }
-      if (widget.sort?.column === index) {
+      if (widget.sort !== undefined && widget.sort.column === index) {
         th.setAttribute("aria-sort", widget.sort.direction);
       }
       head.append(th);
     });
     const body = table.createTBody();
-    const drawn = new Map();
+    const drawn = new Map<string | null, HTMLTableRowElement>();
     widget.rows.forEach((row, index) => {
       const tr = body.insertRow();
       drawn.set(row.id, tr);
       tr.id = `${box.id}-row-${index}`;
       tr.dataset.item = row.id;
       tr.setAttribute("aria-rowindex", String(offset + index + 2));
+      // A tree's rows always have a depth (the engine validated them).
+      const depth = row.depth ?? 0;
       if (tree) {
-        tr.setAttribute("aria-level", String(row.depth + 1));
+        tr.setAttribute("aria-level", String(depth + 1));
         if (row.expandable) tr.setAttribute("aria-expanded", String(row.expanded));
       }
       const selected = row.id === focused;
@@ -516,8 +758,7 @@ class Component {
         const cell = escaped ? (escaped[index] ?? "") : given;
         if (escaped) td.classList.add("manyui-untrusted-cell");
         if (tree && column === 0) {
-          const depth = Math.min(row.depth, 16);
-          td.style.paddingInlineStart = `calc(${depth} * var(--manyui-indent, 1.25em) + 0.25em)`;
+          td.style.paddingInlineStart = `calc(${Math.min(depth, 16)} * var(--manyui-indent, 1.25em) + 0.25em)`;
           const mark = document.createElement("span");
           mark.className = "manyui-expander";
           mark.setAttribute("aria-hidden", "true");
@@ -546,13 +787,13 @@ class Component {
         table.removeAttribute("aria-activedescendant");
       }
     });
-    const item = (event) => event.target.closest?.("tr[data-item]")?.dataset.item;
+    const item = (event: MouseEvent) => closest(event, "tr[data-item]")?.dataset.item;
     // A click selects. With `activateOn: "click"` (the host's choice,
     // MUI-034), a plain click on a row activates it, once it is drawn
     // focused (MUI-029); a click with a modifier only selects.
     const single = this.#options.activateOn === "click";
-    const modified = (event) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-    const onExpander = (event) => event.target.closest?.(".manyui-expander[data-expanded]");
+    const modified = (event: MouseEvent) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+    const onExpander = (event: MouseEvent) => closest(event, ".manyui-expander[data-expanded]");
     box.addEventListener("click", (event) => {
       const id = item(event);
       if (id === undefined) return;
@@ -583,7 +824,7 @@ class Component {
       const key = listKey(event);
       if (!key) return;
       event.preventDefault();
-      const row = box.querySelector("tbody tr");
+      const row = box.querySelector<HTMLTableRowElement>("tbody tr");
       if (key === "activate") {
         this.#activateKey(widget.id);
         return;
@@ -600,50 +841,53 @@ class Component {
    * the host allowed, and is otherwise shown as text. Either way its
    * target is shown, as `link_text` does.
    */
-  #link(widget) {
+  #link(widget: LinkWidget): HTMLElement {
     const p = document.createElement("p");
     p.className = "manyui-link-line";
-    const route = widget.target.route;
-    const to = route ?? widget.target.external;
-    let link;
+    const target = widget.target;
+    const route = "route" in target ? target.route : undefined;
+    const to = "route" in target ? target.route : target.external;
+    let link: HTMLElement;
     if (route !== undefined) {
-      link = document.createElement("a");
-      link.className = "manyui-link";
-      link.setAttribute("role", "link");
-      link.tabIndex = 0;
-      link.dataset.widget = widget.id;
+      const anchor = document.createElement("a");
+      anchor.className = "manyui-link";
+      anchor.setAttribute("role", "link");
+      anchor.tabIndex = 0;
+      anchor.dataset.widget = widget.id;
       const follow = () => this.#call({ op: "follow", widget: widget.id });
-      link.addEventListener("click", (event) => {
+      anchor.addEventListener("click", (event) => {
         event.preventDefault();
         follow();
       });
-      link.addEventListener("keydown", (event) => {
+      anchor.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" || event.altKey || event.ctrlKey || event.metaKey) return;
         event.preventDefault();
         follow();
       });
+      link = anchor;
     } else if (this.#opens(to)) {
-      link = document.createElement("a");
-      link.className = "manyui-link";
-      link.href = to;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.referrerPolicy = "no-referrer";
-      link.dataset.widget = widget.id;
+      const anchor = document.createElement("a");
+      anchor.className = "manyui-link";
+      anchor.href = to;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.referrerPolicy = "no-referrer";
+      anchor.dataset.widget = widget.id;
+      link = anchor;
     } else {
       link = document.createElement("span");
       link.className = "manyui-link-text";
     }
     link.append(bdi(widget.label));
-    const target = document.createElement("span");
-    target.className = "manyui-link-target";
-    target.append(" <", bdi(to), ">");
-    p.append(link, target);
+    const shown = document.createElement("span");
+    shown.className = "manyui-link-target";
+    shown.append(" <", bdi(to), ">");
+    p.append(link, shown);
     return p;
   }
 
   /** Whether an external URL's origin is one the host allowed. */
-  #opens(url) {
+  #opens(url: string): boolean {
     try {
       return this.#origins.has(new URL(url).origin);
     } catch {
@@ -652,7 +896,7 @@ class Component {
   }
 
   /** A filter (MUI-046): one button per option; the chosen one marked `[x]`. */
-  #filter(widget) {
+  #filter(widget: FilterWidget): HTMLElement {
     const labels = this.#labels;
     const group = document.createElement("div");
     group.className = "manyui-filter";
@@ -683,7 +927,7 @@ class Component {
   }
 
   /** A pager (MUI-046): `<` and `>` only for the moves that exist. */
-  #pager(widget) {
+  #pager(widget: PagerWidget): HTMLElement {
     const labels = this.#labels;
     const group = document.createElement("div");
     group.className = "manyui-pager";
@@ -694,7 +938,7 @@ class Component {
     name.id = `${this.#id}-${widget.id}-label`;
     name.append(bdi(widget.label));
     group.setAttribute("aria-labelledby", name.id);
-    const move = (step, text, label) => {
+    const move = (step: "previous" | "next", text: string, label: string) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "manyui-page";
@@ -716,7 +960,7 @@ class Component {
    * value with its caret, and the host's error as a warning. Nothing typed
    * reaches the host yet.
    */
-  #textEntry(widget) {
+  #textEntry(widget: TextEntryWidget): HTMLElement {
     const labels = this.#labels;
     const box = document.createElement("div");
     box.className = widget.enabled ? "manyui-entry" : "manyui-entry manyui-disabled";
@@ -763,7 +1007,7 @@ class Component {
     return box;
   }
 
-  #tiles(widget) {
+  #tiles(widget: TilesWidget): HTMLElement {
     const { width, height } = this.tilesSize();
     const selected = this.#focus[widget.id];
     const box = document.createElement("div");
@@ -792,7 +1036,7 @@ class Component {
     svg.setAttribute("width", String(width));
     svg.setAttribute("height", String(height));
     svg.setAttribute("aria-hidden", "true");
-    const node = (tag, attributes, parent = svg) => {
+    const node = (tag: string, attributes: Record<string, string | number>, parent: Element = svg): SVGElement => {
       const child = document.createElementNS(SVG, tag);
       for (const [name, value] of Object.entries(attributes)) child.setAttribute(name, String(value));
       parent.append(child);
@@ -806,14 +1050,14 @@ class Component {
       node("stop", { offset: "1", "stop-color": "#000", "stop-opacity": "0.3" }, gradient);
     }
     // Edges rounded, not widths, so shared edges stay shared (MUI-028).
-    const edge = (value, size) => Math.round((value * size) / GRID);
+    const edge = (value: number, size: number) => Math.round((value * size) / GRID);
     const measure = textWidth();
     // Measure only when a rough bound cannot decide (labels are 4 to 9
     // pixels a character in the label font).
-    const fits = (text, room) =>
+    const fits = (text: string, room: number) =>
       text.length * 4 > room ? false : text.length * 9 <= room ? true : measure(text) <= room;
     // What was drawn of each tile: its cells, and whether its label is.
-    const drawn = new Map();
+    const drawn = new Map<string | null, { tile: Tile; rect: [number, number, number, number]; named: boolean }>();
     for (const tile of widget.tiles) {
       const x0 = edge(tile.x, width);
       const y0 = edge(tile.y, height);
@@ -824,7 +1068,7 @@ class Component {
         drawn.set(tile.id, { tile, rect: [x0, y0, Math.max(x1, x0 + 1), Math.max(y1, y0 + 1)], named: false });
         continue;
       }
-      const shown = { tile, rect: [x0, y0, x1, y1], named: false };
+      const shown = { tile, rect: [x0, y0, x1, y1] as [number, number, number, number], named: false };
       drawn.set(tile.id, shown);
       const group = node("g", { "data-item": tile.id });
       const tone = toneVar(tile.tone);
@@ -838,7 +1082,7 @@ class Component {
         node("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: `url(#${cushion})`, "pointer-events": "none" }, group);
       }
       // Labels only where they fit whole (MUI-029).
-      const lines = [tile.label, tile.frame ? null : tile.detail].filter(Boolean);
+      const lines = [tile.label, tile.frame ? null : tile.detail].filter((line): line is string => Boolean(line));
       lines.forEach((line, index) => {
         if (y1 - y0 < 16 * (index + 1) + 2 || !fits(line, x1 - x0 - 6)) return;
         node("text", { x: x0 + 3, y: y0 + 13 + 16 * index, class: "manyui-label" }, group).textContent = line;
@@ -854,9 +1098,9 @@ class Component {
     const name = document.createElement("p");
     name.className = "manyui-tile-name";
     box.append(name);
-    const refocus = (id) => {
+    const refocus = (id: string | null) => {
       const chosen = drawn.get(id);
-      const place = (rect, inset) => {
+      const place = (rect: SVGElement, inset: number) => {
         if (!chosen) {
           rect.setAttribute("display", "none");
           return;
@@ -872,14 +1116,14 @@ class Component {
       place(inner, 3);
       const tile = chosen?.tile;
       live.replaceChildren(...(tile ? joined([tile.label, tile.detail], ", ") : []));
-      name.replaceChildren(...(tile && !chosen.named ? joined([tile.label, tile.detail], "  ") : []));
+      name.replaceChildren(...(tile && !chosen?.named ? joined([tile.label, tile.detail], "  ") : []));
       name.hidden = !name.textContent;
     };
     refocus(selected);
     this.#refocus.set(widget.id, refocus);
 
     // The item under the pointer, in what was drawn.
-    const item = (event) => event.target.closest?.("g[data-item]")?.dataset.item;
+    const item = (event: MouseEvent) => closest(event, "g[data-item]")?.dataset.item;
     // A click selects; it also activates when the host chose single-click
     // activation (MUI-034), once the selection is drawn (MUI-029).
     const single = this.#options.activateOn === "click";
@@ -926,11 +1170,17 @@ class Component {
   }
 }
 
+/** The drawn element matching `selector` that holds the event's target. */
+function closest(event: MouseEvent, selector: string): HTMLElement | SVGElement | null | undefined {
+  const target = event.target;
+  return target instanceof Element ? target.closest<HTMLElement | SVGElement>(selector) : undefined;
+}
+
 /**
  * Document text in its own bidirectional isolate, whose direction is that of
  * its first strong character (MUI-057, UT-10). Always text, never markup.
  */
-function bdi(text) {
+function bdi(text?: string): HTMLElement {
   const node = document.createElement("bdi");
   node.dir = "auto";
   if (text !== undefined) node.textContent = text;
@@ -938,20 +1188,20 @@ function bdi(text) {
 }
 
 /** The texts that are set, each isolated, joined by `separator`. */
-function joined(texts, separator) {
-  return texts.filter(Boolean).flatMap((text, index) => (index ? [separator, bdi(text)] : [bdi(text)]));
+function joined(texts: (string | undefined)[], separator: string): Part[] {
+  return texts.filter(Boolean).flatMap((text, index): Part[] => (index ? [separator, bdi(text)] : [bdi(text)]));
 }
 
 /** manyui-core's `status_text`, its label and value isolated. */
-function statusParts(labels, label, value, tone) {
+function statusParts(labels: Labels, label: string, value: string, tone: string): Part[] {
   const mark = tone === "caution" ? labels.caution : tone === "critical" ? labels.critical : null;
-  const parts = [bdi(label), labels.separator, bdi(value)];
+  const parts: Part[] = [bdi(label), labels.separator, bdi(value)];
   return mark ? [...parts, ` (${mark})`] : parts;
 }
 
 /** manyui-core's `secret_entry_text_with`: the label, then one `*` a character. */
-function secretEntryText(labels, { label, repeat, length, cursor }) {
-  const parts = [];
+function secretEntryText(labels: Labels, { label, repeat, length, cursor }: SecretEntryWidget): Part[] {
+  const parts: Part[] = [];
   if (label) {
     parts.push(bdi(label), `${repeat === "first" ? " (1/2)" : repeat === "second" ? " (2/2)" : ""}${labels.separator}`);
   }
@@ -963,8 +1213,8 @@ function secretEntryText(labels, { label, repeat, length, cursor }) {
 }
 
 /** manyui-core's `secret_entry_spoken`: never the mask. */
-function secretEntrySpoken(labels, { label, repeat, length }) {
-  const words = [];
+function secretEntrySpoken(labels: Labels, { label, repeat, length }: SecretEntryWidget): Part[] {
+  const words: string[] = [];
   if (repeat === "first") words.push(labels.firstOfTwo);
   if (repeat === "second") words.push(labels.confirmation);
   words.push(labels.maskedField);
@@ -973,7 +1223,7 @@ function secretEntrySpoken(labels, { label, repeat, length }) {
 }
 
 /** The CSS colour of a tone (MUI-030). */
-function toneVar(tone) {
+function toneVar(tone: Tone): string {
   if (typeof tone === "object") {
     return `var(--manyui-tone-category-${tone.category})`;
   }
@@ -981,7 +1231,7 @@ function toneVar(tone) {
 }
 
 /** Text width in the label font, measured on a canvas. */
-function textWidth() {
+function textWidth(): (text: string) => number {
   const context = document.createElement("canvas").getContext("2d");
   if (!context) return (text) => text.length * 7;
   context.font = "12px sans-serif";
@@ -989,12 +1239,12 @@ function textWidth() {
 }
 
 /** Whether an input method is composing: its keys are not ours. */
-function isComposing(event) {
+function isComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229 || event.key === "Process";
 }
 
 /** Keys of a tree or table (MUI-022). */
-function listKey(event) {
+function listKey(event: KeyboardEvent): ListKeyName | null {
   if (event.altKey || event.ctrlKey || event.metaKey) return null;
   switch (event.key) {
     case "ArrowUp": return "up";
@@ -1013,7 +1263,7 @@ function listKey(event) {
 }
 
 /** Keys of tiles (MUI-022, MUI-029); back is Escape, Backspace or Alt+Left. */
-function tileKey(event) {
+function tileKey(event: KeyboardEvent): TileKeyName | null {
   if (event.altKey && event.key === "ArrowLeft") return "back";
   if (event.altKey || event.ctrlKey || event.metaKey) return null;
   switch (event.key) {

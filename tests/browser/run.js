@@ -220,6 +220,43 @@ try {
   try { mount(host, { manyui, showTitle: "no" }); } catch { refusedOption = true; }
   check("showTitle must be a boolean", refusedOption && host.children.length === 0);
 
+  // Compact density: tighter rows and indent, a tinted focused row.
+  const compact = mount(host, { manyui, density: "compact" });
+  compact.render({
+    version: "manyui-document/1", screen_id: "t", title: "Tree", revision: 1,
+    root: { type: "tree", id: "tree", columns: [{ header: "Name", align: "start" }], rows: [
+      { id: "/", depth: 0, expandable: true, expanded: true, cells: ["/"] },
+      { id: "/etc", depth: 1, expandable: false, expanded: false, cells: ["etc"] },
+    ] },
+  });
+  await frames();
+  const rootEl = host.querySelector(".manyui");
+  // The cell's own font size: its padding in em resolves against it.
+  const deep = host.querySelector('tr[data-item="/etc"] td');
+  const fontSize = parseFloat(getComputedStyle(deep).fontSize);
+  const indent = parseFloat(getComputedStyle(deep).paddingInlineStart);
+  check("compact density is marked", rootEl.dataset.density === "compact");
+  check("compact indent is 0.75em a level", Math.abs(indent - fontSize) < 1, `${indent} ${fontSize}`);
+  const focusedRow = host.querySelector(".manyui-focused");
+  check("compact focus is tinted, not outlined", focusedRow && getComputedStyle(focusedRow).outlineStyle === "none" && getComputedStyle(focusedRow).backgroundColor !== "rgba(0, 0, 0, 0)", focusedRow && getComputedStyle(focusedRow).backgroundColor);
+  compact.unmount();
+  const normal = mount(host, { manyui });
+  normal.render({
+    version: "manyui-document/1", screen_id: "t", title: "Tree", revision: 1,
+    root: { type: "tree", id: "tree", columns: [{ header: "Name", align: "start" }], rows: [
+      { id: "/", depth: 0, expandable: true, expanded: true, cells: ["/"] },
+      { id: "/etc", depth: 1, expandable: false, expanded: false, cells: ["etc"] },
+    ] },
+  });
+  await frames();
+  const normalCell = getComputedStyle(host.querySelector('tr[data-item="/etc"] td'));
+  const normalIndent = parseFloat(normalCell.paddingInlineStart);
+  check("normal density keeps its indent and marks nothing", !host.querySelector(".manyui").dataset.density && Math.abs(normalIndent - 1.5 * parseFloat(normalCell.fontSize)) < 1, `${normalIndent}`);
+  normal.unmount();
+  let refusedDensity = false;
+  try { mount(host, { manyui, density: "tight" }); } catch { refusedDensity = true; }
+  check("density is normal or compact", refusedDensity && host.children.length === 0);
+
   // StrictMode: mount, unmount, mount again.
   const again = mount(host, { manyui });
   again.unmount();

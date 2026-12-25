@@ -65,6 +65,11 @@ export interface Options {
    * heading already names the panel.
    */
   showTitle?: boolean;
+  /**
+   * "normal" (the default) or "compact": tighter tree and table rows, a
+   * smaller indent and a tinted focused row, for a narrow side panel.
+   */
+  density?: "normal" | "compact";
 }
 
 export interface Component {

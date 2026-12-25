@@ -110,7 +110,18 @@ test("links, filters and pagers give checked intents; untrusted text comes escap
   assert.deepEqual(item({ op: "filter", widget: "kind", option: "all" }).action, { type: "filter", option: "all" });
   assert.deepEqual(item({ op: "page", widget: "pages", step: "next" }).action, { type: "page", step: "next" });
   assert.equal(engine.call({ op: "page", widget: "pages", step: "previous" }).error.code, "no-action");
-  // A text entry is drawn read-only: nothing edits it in this stage.
+  // A text entry is not a collection; it takes edits, which give entry
+  // intents (MUI-048), and holds the other intents until they are answered.
   assert.equal(engine.call({ op: "key", widget: "host", key: "left" }).error.code, "unknown-widget");
+  const edit = engine.call({ op: "edit", widget: "host", edit: { insert: "é" }, revision: 4 }).event;
+  assert.deepEqual(edit, {
+    type: "entry", version: "manyui-intent/1", screen_id: "node", revision: 4, widget: "host", edit: { insert: "é" },
+  });
+  assert.equal(engine.call({ op: "paste", widget: "host", text: "a\nb" }).event.edit.insert, "a b");
+  assert.deepEqual(engine.call({ op: "press", widget: "host", at: 0 }).event.edit, { caret: { to: 0 } });
+  assert.equal(engine.call({ op: "edit", widget: "host", edit: { insert: "\u0007" } }).error.code, "invalid-text");
+  const held = engine.call({ op: "follow", widget: "back" });
+  assert.equal(held.held, true);
+  assert.equal(held.event, null);
   engine.drop();
 });

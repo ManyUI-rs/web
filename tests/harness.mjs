@@ -91,6 +91,9 @@ export async function run(binary, url, expression) {
       });
     await send("Runtime.enable");
     await send("Log.enable");
+    // A headless page has no window focus, so it fires no focus events: as
+    // if focused, so that the checks see what a person's browser does.
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await send("Page.navigate", { url });
     try {
       for (let i = 0; i < 300; i++) {

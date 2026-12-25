@@ -1,5 +1,18 @@
 /*! SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
  * SPDX-License-Identifier: MIT */
+/**
+ * An edit of a text entry, as `manyui-intent/1` writes it (MUI-048): text
+ * typed, committed by an input method or pasted; the grapheme cluster before
+ * or after the caret removed; or the caret moved by a cluster, to an end, or
+ * to a position counted in scalar values of the host's value.
+ */
+export type TextEdit = {
+    insert: string;
+} | "backspace" | "delete" | {
+    caret: "left" | "right" | "home" | "end" | {
+        to: number;
+    };
+};
 /** A `manyui-intent/1` event for the host (see manyui-intent-1.schema.json). */
 export type Event = {
     type: "choice";
@@ -34,6 +47,13 @@ export type Event = {
         type: "page";
         step: "previous" | "next";
     };
+} | {
+    type: "entry";
+    version: "manyui-intent/1";
+    screen_id: string;
+    revision?: number;
+    widget: string;
+    edit: TextEdit;
 };
 /** Why a document or request was refused: a stable code and IDs, no text. */
 export interface Refusal {
@@ -65,12 +85,20 @@ export type Untrusted = Record<string, {
  * value. IDs, routes and URLs are unchanged. Absent for any other document.
  */
 export type Display = Record<string, unknown>;
+/**
+ * The engine's answer. `held` is true for a request held while an edit is in
+ * flight (MUI-048): its event, if any, comes with the answer to the `shown`
+ * that releases it, once the host has answered every edit. `events` holds a
+ * recomposition's edits, in order, for the host.
+ */
 export type Answer = {
     ok: true;
     focus: Focus;
     event?: Event | null;
+    events?: Event[];
     untrusted?: Untrusted;
     display?: Display;
+    held?: boolean;
 } | {
     ok: false;
     error: Refusal;
@@ -100,6 +128,30 @@ export type Request = {
     op: "page";
     widget: string;
     step: "previous" | "next";
+} | {
+    op: "edit";
+    widget: string;
+    edit: TextEdit;
+    revision?: number;
+} | {
+    op: "paste";
+    widget: string;
+    text: string;
+} | {
+    op: "press";
+    widget: string;
+    at: number;
+    revision?: number;
+} | {
+    op: "recompose";
+    widget: string;
+    from: number;
+    to: number;
+    text: string;
+    revision?: number;
+} | {
+    op: "enter";
+    widget: string;
 } | {
     op: "shown";
 } | {
@@ -133,7 +185,8 @@ export declare class Engine {
     show(document: string | object): Answer;
     /**
      * A key, a pointer, a choice, a link followed, a filter's option, a
-     * pager's move, `shown` after each draw, or `clear`.
+     * pager's move, a text entry's edit, paste, press or Enter, `shown` after
+     * each draw, or `clear`.
      * Answers `{ok: true, event, focus}`, where `event` is `manyui-intent/1`
      * or null, or `{ok: false, error}`.
      */

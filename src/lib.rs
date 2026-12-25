@@ -9,8 +9,20 @@
 //! [`Engine::call`]; on `wasm32` the exports of `abi` carry those calls.
 //!
 //! Links, filters and pagers (MUI-046) give their item intents, checked
-//! against the document shown. Text entries (MUI-048) are drawn read-only
-//! in this stage: no request edits one and no entry event is given.
+//! against the document shown.
+//!
+//! Text entries (MUI-048) are edited by the host: the page sends each key,
+//! typed or committed text, paste and press as a request (`edit`, `paste`,
+//! `press`, `enter`), and the engine answers the entry intent that
+//! `manyui-core` accepts, built and checked as the TUI's controller does.
+//! The engine also counts the edits in flight, as that controller does: a
+//! new revision of the screen counts one off, and while any is unanswered
+//! every request that would give another intent is held, the latest only,
+//! then released on the first `shown` after the last answer, or dropped by
+//! the next request before that, or by another screen. Edits and presses
+//! refer to the host's value, never to the escaped copy in `display`: a
+//! press names a place in the text drawn, which the engine maps back to the
+//! value's nearest grapheme-cluster boundary (TA-57).
 //!
 //! Public text holds any character (MUI-057). The page draws each text in
 //! its own isolate, with `dir="auto"`, and the engine gives the page what to
@@ -20,8 +32,9 @@
 use std::borrow::Cow;
 
 use manyui_core::{
-    escape_controls, escape_untrusted, Document, FieldValue, IntentError, Interaction, ItemAction,
-    ItemIntent, ListFocus, ListKey, PageStep, Select, TileFocus, TileKey, Widget,
+    entry_boundaries, escape_controls, escape_untrusted, is_escaped_control, CaretMove, Document,
+    EntryIntent, FieldValue, IntentError, Interaction, ItemAction, ItemIntent, ListFocus, ListKey,
+    PageStep, Select, TextEdit, TileFocus, TileKey, Widget,
 };
 use manyui_json::{encode_event, Event, JsonError};
 use serde::Deserialize;
@@ -57,6 +70,12 @@ impl Focus {
 pub struct Engine {
     document: Option<Document>,
     focus: Vec<Focus>,
+    /// Entry intents given whose answer has not been shown yet: the host
+    /// answers each edit with exactly one new revision of the screen, and
+    /// each new revision shown counts one off (MUI-048).
+    edits_in_flight: u32,
+    /// The one request held while an edit is in flight.
+    held: Option<Request>,
 }
 
 /// A request from the page, other than a document.
@@ -81,11 +100,55 @@ enum Request {
     Filter { widget: String, option: String },
     /// A pager moved (MUI-046).
     Page { widget: String, step: Step },
+    /// An edit of a text entry (MUI-048): a key, typed text or the text an
+    /// input method committed, as `manyui-intent/1` writes it. `revision`
+    /// is that of the document the page drew, when it has one; without it,
+    /// the document shown.
+    Edit {
+        widget: String,
+        edit: EditJson,
+        #[serde(default)]
+        revision: Option<u64>,
+    },
+    /// Text pasted into a text entry, as the clipboard gave it: one insert,
+    /// each line break turned into a space and every other control removed.
+    Paste { widget: String, text: String },
+    /// A pointer press in a text entry's value, `at` scalar values into the
+    /// text the page drew (the `display` copy's, when there is one): the
+    /// caret to the value's grapheme-cluster boundary drawn nearest to it.
+    Press {
+        widget: String,
+        at: u32,
+        #[serde(default)]
+        revision: Option<u64>,
+    },
+    /// Enter in a text entry: the screen's Enter, which selects its first
+    /// enabled choice, where the TUI's choice focus starts.
+    Enter { widget: String },
     /// The page drew the current document and scrolled focus into view:
-    /// activation may now act on it (MUI-029).
+    /// activation may now act on it (MUI-029), and a request held while
+    /// edits were in flight is released (MUI-048).
     Shown,
     /// Forget the document: nothing is shown.
     Clear,
+}
+
+impl Request {
+    /// Whether this request is held while an edit is in flight: any that
+    /// would give an intent other than an edit, a choice, an activation, a
+    /// focus move or a link followed, so that none acts on a value the
+    /// person has not seen (MUI-048). Edits compose on the host's echo of
+    /// earlier ones and are never held.
+    fn held_while_editing(&self) -> bool {
+        !matches!(
+            self,
+            Request::Edit { .. }
+                | Request::Paste { .. }
+                | Request::Press { .. }
+                | Request::Shown
+                | Request::Clear
+        )
+    }
 }
 
 /// A pager's move, as the page names it.
@@ -94,6 +157,44 @@ enum Request {
 enum Step {
     Previous,
     Next,
+}
+
+/// An edit as `manyui-intent/1` writes it: `"backspace"`, `"delete"`,
+/// `{"insert": "a"}`, `{"caret": "left"}` or `{"caret": {"to": 3}}`.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EditJson {
+    Insert(String),
+    Backspace,
+    Delete,
+    Caret(CaretJson),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CaretJson {
+    Left,
+    Right,
+    Home,
+    End,
+    To(u32),
+}
+
+impl From<EditJson> for TextEdit {
+    fn from(edit: EditJson) -> Self {
+        match edit {
+            EditJson::Insert(text) => TextEdit::Insert(text),
+            EditJson::Backspace => TextEdit::Backspace,
+            EditJson::Delete => TextEdit::Delete,
+            EditJson::Caret(caret) => TextEdit::Caret(match caret {
+                CaretJson::Left => CaretMove::Left,
+                CaretJson::Right => CaretMove::Right,
+                CaretJson::Home => CaretMove::Home,
+                CaretJson::End => CaretMove::End,
+                CaretJson::To(position) => CaretMove::To(position),
+            }),
+        }
+    }
 }
 
 fn error_json(error: &JsonError) -> Value {
@@ -132,6 +233,115 @@ fn checked(document: &Document, widget: String, action: ItemAction) -> Result<Ev
         Err(IntentError::UnknownWidget) => Err(refused("unknown-widget")),
         Err(_) => Err(refused("no-action")),
     }
+}
+
+/// A choice of the document shown, checked as any frontend does: an enabled
+/// choice of this screen (MUI-003).
+fn chosen(document: &Document, choice: String) -> Result<Event, Value> {
+    let select = Select {
+        screen_id: document.screen_id().to_owned(),
+        choice_id: choice,
+    };
+    let Ok(mut interaction) = Interaction::new(document.choice_screen()) else {
+        return Err(refused("no-choice"));
+    };
+    match interaction.select(&select) {
+        Ok(_) => Ok(Event::Choice(select)),
+        Err(_) => Err(refused("no-choice")),
+    }
+}
+
+/// The text entry `id` of the document shown, in the body or the footer.
+fn text_entry<'a>(document: &'a Document, id: &str) -> Option<&'a Widget> {
+    document
+        .entries()
+        .into_iter()
+        .chain(document.footer_entries())
+        .map(|entry| entry.widget)
+        .find(|widget| {
+            matches!(widget, Widget::TextEntry { .. }) && widget.id() == id
+        })
+}
+
+/// An edit of the text entry `widget` of the document shown, checked as the
+/// host will check it (MUI-048), on `revision`, that of the document the
+/// page drew, or else the one shown; a refusal by code otherwise. A
+/// relative edit composes on an earlier revision of the same screen; a
+/// caret moved to a position is bound to the revision shown.
+fn entry_event(
+    document: &Document,
+    widget: String,
+    revision: Option<u64>,
+    edit: TextEdit,
+) -> Result<Event, Value> {
+    let intent = EntryIntent {
+        screen_id: document.screen_id().to_owned(),
+        revision: revision.or(document.revision()),
+        widget,
+        edit,
+    };
+    match document.check_entry_intent(&intent) {
+        Ok(()) => Ok(Event::Entry(intent)),
+        Err(error) => Err(refused(match error {
+            IntentError::UnknownWidget => "unknown-widget",
+            IntentError::Disabled => "disabled",
+            IntentError::InvalidText => "invalid-text",
+            IntentError::InvalidCaret => "invalid-caret",
+            IntentError::StaleRevision => "stale-revision",
+            _ => "no-action",
+        })),
+    }
+}
+
+/// Whether `c` breaks a line: LF, VT, FF, CR, NEL, U+2028 or U+2029, which a
+/// text entry's value never holds (MUI-048).
+fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\u{B}' | '\u{C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Pasted text as one insert (MUI-048): each line break becomes a space, CR
+/// LF counting as one, and every other control is removed.
+fn pasted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() == Some(&'\n') {
+            continue;
+        }
+        if is_line_break(c) {
+            out.push(' ');
+        } else if !is_escaped_control(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The grapheme-cluster boundary of `value` that the page draws nearest to
+/// `at`, a position in scalar values in the text drawn: the value as
+/// [`shown`] escapes it, cluster by cluster, as [`display_json`] moves the
+/// caret. The earlier one on a tie, so that a press in the middle of an
+/// escape goes before it. Edits and carets refer to the value itself, never
+/// to its escaped copy (TA-57).
+fn nearest_boundary(value: &str, literal: bool, at: u32) -> u32 {
+    let chars: Vec<char> = value.chars().collect();
+    let target = at as usize;
+    let (mut drawn, mut previous) = (0usize, 0usize);
+    let (mut best, mut distance) = (0u32, usize::MAX);
+    for boundary in entry_boundaries(value) {
+        let end = (boundary as usize).min(chars.len());
+        let cluster: String = chars[previous..end].iter().collect();
+        drawn += shown(&cluster, literal).chars().count();
+        previous = end;
+        if drawn.abs_diff(target) < distance {
+            distance = drawn.abs_diff(target);
+            best = boundary;
+        }
+    }
+    best
 }
 
 /// Where a public text is in its widget's `manyui-document/1` object.
@@ -452,6 +662,11 @@ impl Engine {
                     self.clear();
                     return refused("revision-backwards");
                 }
+                // A new revision is the host's answer to one edit in flight
+                // (MUI-048).
+                if previous.revision() != document.revision() {
+                    self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
+                }
                 let mut focus: Vec<Focus> = Vec::new();
                 for widget in collections(&document) {
                     let kept = self
@@ -472,7 +687,11 @@ impl Engine {
                 }
                 self.focus = focus;
             }
+            // Another screen: nothing is in flight on it, and a held request
+            // is dropped, since its screen is gone (MUI-048).
             _ => {
+                self.edits_in_flight = 0;
+                self.held = None;
                 self.focus = collections(&document)
                     .into_iter()
                     .map(|widget| fresh(&document, widget))
@@ -493,30 +712,45 @@ impl Engine {
     }
 
     /// Handle a request in JSON; see [`Request`]. The answer holds the event
-    /// for the host, if any, as `manyui-intent/1`, and the focus to draw.
+    /// for the host, if any, as `manyui-intent/1`, and the focus to draw; a
+    /// request held while an edit is in flight answers `"held": true` and no
+    /// event, and its event comes with the answer to the `shown` that
+    /// releases it.
     pub fn call(&mut self, json: &str) -> Value {
         let request: Request = match serde_json::from_str(json) {
             Ok(request) => request,
             Err(_) => return refused("request"),
         };
-        if let Request::Clear = request {
-            self.clear();
-            return json!({ "ok": true, "focus": {} });
+        self.request(request)
+    }
+
+    fn request(&mut self, request: Request) -> Value {
+        match request {
+            Request::Clear => {
+                self.clear();
+                return json!({ "ok": true, "focus": {} });
+            }
+            _ if self.document.is_none() => return refused("no-document"),
+            Request::Shown => return self.shown(),
+            _ => {}
+        }
+        // Holding (MUI-048), as the TUI's controller holds: while an edit is
+        // in flight, the latest request that would give another intent is
+        // kept. A request once every answer has come, but before the
+        // `shown` that releases a held one, drops it: the person has gone
+        // on.
+        if self.edits_in_flight == 0 {
+            self.held = None;
+        } else if request.held_while_editing() {
+            self.held = Some(request);
+            let focus = self.focus_json();
+            return json!({ "ok": true, "event": null, "held": true, "focus": focus });
         }
         let Some(document) = &self.document else {
             return refused("no-document");
         };
         let event = match request {
-            Request::Clear => unreachable!("handled above"),
-            Request::Shown => {
-                for focus in &mut self.focus {
-                    match focus {
-                        Focus::List(list) => list.shown(),
-                        Focus::Tiles(tiles) => tiles.shown(),
-                    }
-                }
-                None
-            }
+            Request::Clear | Request::Shown => unreachable!("handled above"),
             Request::Key { widget, key, page } => {
                 let Some(focus) = self.focus.iter_mut().find(|f| f.widget() == widget) else {
                     return refused("unknown-widget");
@@ -546,21 +780,10 @@ impl Engine {
                 }
                 .map(Event::Item)
             }
-            Request::Choose { choice } => {
-                // Checked as any frontend does: an enabled choice of this
-                // screen (MUI-003).
-                let select = Select {
-                    screen_id: document.screen_id().to_owned(),
-                    choice_id: choice,
-                };
-                let Ok(mut interaction) = Interaction::new(document.choice_screen()) else {
-                    return refused("no-choice");
-                };
-                match interaction.select(&select) {
-                    Ok(_) => Some(Event::Choice(select)),
-                    Err(_) => return refused("no-choice"),
-                }
-            }
+            Request::Choose { choice } => match chosen(document, choice) {
+                Ok(event) => Some(event),
+                Err(answer) => return answer,
+            },
             // As a choice is: made on what is drawn, checked, never held
             // (MUI-046).
             Request::Follow { widget } => match checked(document, widget, ItemAction::Follow) {
@@ -583,7 +806,61 @@ impl Engine {
                     Err(answer) => return answer,
                 }
             }
+            Request::Edit {
+                widget,
+                edit,
+                revision,
+            } => match entry_event(document, widget, revision, edit.into()) {
+                Ok(event) => Some(event),
+                Err(answer) => return answer,
+            },
+            Request::Paste { widget, text } => {
+                match entry_event(document, widget, None, TextEdit::Insert(pasted(&text))) {
+                    Ok(event) => Some(event),
+                    Err(answer) => return answer,
+                }
+            }
+            Request::Press {
+                widget,
+                at,
+                revision,
+            } => {
+                let Some(Widget::TextEntry { value, .. }) = text_entry(document, &widget) else {
+                    return refused("unknown-widget");
+                };
+                let position = nearest_boundary(value, document.is_literal(&widget), at);
+                let edit = TextEdit::Caret(CaretMove::To(position));
+                match entry_event(document, widget, revision, edit) {
+                    Ok(event) => Some(event),
+                    Err(answer) => return answer,
+                }
+            }
+            Request::Enter { widget } => {
+                match text_entry(document, &widget) {
+                    Some(Widget::TextEntry { enabled: true, .. }) => {}
+                    Some(_) => return refused("disabled"),
+                    None => return refused("unknown-widget"),
+                }
+                let first = document
+                    .choice_screen()
+                    .choices
+                    .into_iter()
+                    .find(|choice| choice.enabled);
+                let Some(first) = first else {
+                    return refused("no-choice");
+                };
+                match chosen(document, first.id) {
+                    Ok(event) => Some(event),
+                    Err(answer) => return answer,
+                }
+            }
         };
+        // An edit of a document with revisions is in flight until the host
+        // answers it; without revisions there is no answer to wait for.
+        if matches!(event, Some(Event::Entry(_))) && document.revision().is_some() {
+            self.edits_in_flight = self.edits_in_flight.saturating_add(1);
+            self.held = None;
+        }
         let event = match event.as_ref().map(encode_event).transpose() {
             Ok(event) => event,
             Err(error) => return json!({ "ok": false, "error": error_json(&error) }),
@@ -595,9 +872,33 @@ impl Engine {
         })
     }
 
+    /// The page drew the current document: activation may act on it, and a
+    /// request held while edits were in flight is released once every
+    /// answer has come, on the document it is shown with (MUI-048). The
+    /// answer is that of the released request, or none.
+    fn shown(&mut self) -> Value {
+        for focus in &mut self.focus {
+            match focus {
+                Focus::List(list) => list.shown(),
+                Focus::Tiles(tiles) => tiles.shown(),
+            }
+        }
+        if self.edits_in_flight == 0 {
+            if let Some(held) = self.held.take() {
+                let answer = self.request(held);
+                if answer["ok"] == json!(true) {
+                    return answer;
+                }
+            }
+        }
+        json!({ "ok": true, "event": null, "focus": self.focus_json() })
+    }
+
     fn clear(&mut self) {
         self.document = None;
         self.focus.clear();
+        self.edits_in_flight = 0;
+        self.held = None;
     }
 
     /// The focused row or selected tile of each collection, by widget ID.

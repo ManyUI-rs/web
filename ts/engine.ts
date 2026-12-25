@@ -6,6 +6,18 @@
 // only carries JSON to and from the module; it has no dependency, opens no
 // connection and keeps nothing (MUI-032).
 
+/**
+ * An edit of a text entry, as `manyui-intent/1` writes it (MUI-048): text
+ * typed, committed by an input method or pasted; the grapheme cluster before
+ * or after the caret removed; or the caret moved by a cluster, to an end, or
+ * to a position counted in scalar values of the host's value.
+ */
+export type TextEdit =
+  | { insert: string }
+  | "backspace"
+  | "delete"
+  | { caret: "left" | "right" | "home" | "end" | { to: number } };
+
 /** A `manyui-intent/1` event for the host (see manyui-intent-1.schema.json). */
 export type Event =
   | { type: "choice"; version: "manyui-intent/1"; screen_id: string; choice: string }
@@ -24,6 +36,16 @@ export type Event =
         | { type: "follow" }
         | { type: "filter"; option: string }
         | { type: "page"; step: "previous" | "next" };
+    }
+  // An edit of a text entry (MUI-048): the host applies it to its own value
+  // and answers with exactly one new revision of the screen.
+  | {
+      type: "entry";
+      version: "manyui-intent/1";
+      screen_id: string;
+      revision?: number;
+      widget: string;
+      edit: TextEdit;
     };
 
 /** Why a document or request was refused: a stable code and IDs, no text. */
@@ -56,8 +78,13 @@ export type Untrusted = Record<string, { lines: string[] } | { columns: Record<s
  */
 export type Display = Record<string, unknown>;
 
+/**
+ * The engine's answer. `held` is true for a request held while an edit is in
+ * flight (MUI-048): its event, if any, comes with the answer to the `shown`
+ * that releases it, once the host has answered every edit.
+ */
 export type Answer =
-  | { ok: true; focus: Focus; event?: Event | null; untrusted?: Untrusted; display?: Display }
+  | { ok: true; focus: Focus; event?: Event | null; untrusted?: Untrusted; display?: Display; held?: boolean }
   | { ok: false; error: Refusal };
 
 export type ListKeyName =
@@ -72,6 +99,14 @@ export type Request =
   | { op: "follow"; widget: string }
   | { op: "filter"; widget: string; option: string }
   | { op: "page"; widget: string; step: "previous" | "next" }
+  // A text entry (MUI-048): an edit, made on the revision drawn; a paste, one
+  // insert once line breaks are spaces and controls removed; a press `at`
+  // scalar values into the value as drawn (the `display` copy's), which the
+  // engine maps to the host's value; Enter, the screen's.
+  | { op: "edit"; widget: string; edit: TextEdit; revision?: number }
+  | { op: "paste"; widget: string; text: string }
+  | { op: "press"; widget: string; at: number; revision?: number }
+  | { op: "enter"; widget: string }
   | { op: "shown" }
   | { op: "clear" };
 
@@ -170,7 +205,8 @@ export class Engine {
 
   /**
    * A key, a pointer, a choice, a link followed, a filter's option, a
-   * pager's move, `shown` after each draw, or `clear`.
+   * pager's move, a text entry's edit, paste, press or Enter, `shown` after
+   * each draw, or `clear`.
    * Answers `{ok: true, event, focus}`, where `event` is `manyui-intent/1`
    * or null, or `{ok: false, error}`.
    */

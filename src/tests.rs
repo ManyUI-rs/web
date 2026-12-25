@@ -255,10 +255,10 @@ fn every_new_widget_is_shown_with_its_untrusted_text_escaped() {
 }
 
 #[test]
-fn a_text_entry_is_drawn_and_takes_nothing_yet() {
+fn a_text_entry_takes_edits_and_nothing_else() {
     let mut engine = Engine::new();
     assert_eq!(engine.show(&console(1).to_string())["ok"], json!(true));
-    // No request edits it, and it is not a collection.
+    // It is not a collection: no key or point request names it.
     for request in [
         json!({"op": "key", "widget": "host", "key": "left"}),
         json!({"op": "point", "widget": "host", "item": "x"}),
@@ -268,20 +268,307 @@ fn a_text_entry_is_drawn_and_takes_nothing_yet() {
             json!("unknown-widget")
         );
     }
-    let answer = call(
-        &mut engine,
-        json!({"op": "edit", "widget": "host", "edit": "backspace"}),
-    );
-    assert_eq!(answer["error"]["code"], json!("request"));
     // Widgets that take no intent.
     for id in ["pass", "pad", "pressure", "log", "phase"] {
         let answer = call(&mut engine, json!({"op": "follow", "widget": id}));
         assert_eq!(answer["error"]["code"], json!("unknown-widget"), "{id}");
     }
-    // The document is still shown.
-    let answer = call(&mut engine, json!({"op": "shown"}));
-    assert_eq!(answer["ok"], json!(true));
-    assert_eq!(answer["event"], Value::Null);
+    // A secret entry takes no edit through this request (MUI-047).
+    let answer = call(
+        &mut engine,
+        json!({"op": "edit", "widget": "pass", "edit": {"insert": "a"}}),
+    );
+    assert_eq!(answer["error"]["code"], json!("unknown-widget"));
+    // An edit is one of `manyui-intent/1`.
+    let answer = call(
+        &mut engine,
+        json!({"op": "edit", "widget": "host", "edit": "paste"}),
+    );
+    assert_eq!(answer["error"]["code"], json!("request"));
+    let answer = call(
+        &mut engine,
+        json!({"op": "edit", "widget": "host", "edit": "backspace"}),
+    );
+    assert_eq!(
+        answer["event"],
+        json!({"type": "entry", "version": "manyui-intent/1", "screen_id": "node",
+               "revision": 1, "widget": "host", "edit": "backspace"})
+    );
+}
+
+/// A form at `revision`: the text entry `host` holding `value`, its caret at
+/// the end, a disabled entry, a disabled choice and then OK.
+fn form(revision: Option<u64>, value: &str) -> String {
+    let mut document = json!({
+        "version": "manyui-document/1", "screen_id": "form", "title": "Host",
+        "root": {"type": "group", "id": "g", "label": "", "children": [
+            {"type": "text_entry", "id": "host", "label": "Host name", "value": value,
+             "caret": value.chars().count(), "max_length": 63, "enabled": true},
+            {"type": "text_entry", "id": "locked", "label": "Domain", "value": "lan",
+             "caret": 0, "max_length": 63, "enabled": false},
+            {"type": "choice", "id": "cancel", "label": "Cancel", "enabled": false},
+            {"type": "choice", "id": "ok", "label": "OK", "enabled": true}
+        ]}
+    });
+    if let Some(revision) = revision {
+        document["revision"] = json!(revision);
+    }
+    document.to_string()
+}
+
+/// The entry event the host gets for an edit of `widget` of the form.
+fn edited(revision: Option<u64>, widget: &str, edit: Value) -> Value {
+    let mut event = json!({"type": "entry", "version": "manyui-intent/1", "screen_id": "form",
+                           "widget": widget, "edit": edit});
+    if let Some(revision) = revision {
+        event["revision"] = json!(revision);
+    }
+    event
+}
+
+fn ok() -> Value {
+    json!({"type": "choice", "version": "manyui-intent/1", "screen_id": "form", "choice": "ok"})
+}
+
+fn edit(engine: &mut Engine, edit: Value) -> Value {
+    call(
+        engine,
+        json!({"op": "edit", "widget": "host", "edit": edit}),
+    )
+}
+
+/// The event given with the answer to `shown`: a released request's.
+fn released(engine: &mut Engine) -> Value {
+    call(engine, json!({"op": "shown"}))["event"].clone()
+}
+
+#[test]
+fn edits_give_entry_intents_as_the_tui_does() {
+    let mut engine = Engine::new();
+    assert_eq!(engine.show(&form(Some(1), "ab"))["ok"], json!(true));
+    for change in [
+        json!({"insert": "c"}),
+        // Right-to-left text and bidirectional marks are typed (MUI-057).
+        json!({"insert": "\u{5D0}\u{200F}"}),
+        json!("backspace"),
+        json!("delete"),
+        json!({"caret": "left"}),
+        json!({"caret": "right"}),
+        json!({"caret": "home"}),
+        json!({"caret": "end"}),
+        json!({"caret": {"to": 1}}),
+    ] {
+        let answer = edit(&mut engine, change.clone());
+        assert_eq!(answer["ok"], json!(true), "{answer}");
+        assert_eq!(answer["event"], edited(Some(1), "host", change));
+    }
+}
+
+#[test]
+fn refused_edits_give_no_event_and_are_not_in_flight() {
+    let mut engine = Engine::new();
+    engine.show(&form(Some(1), "ab"));
+    for (change, code) in [
+        // A control, a line break or nothing: the page removes them first.
+        (json!({"insert": "a\u{7}b"}), "invalid-text"),
+        (json!({"insert": "a\nb"}), "invalid-text"),
+        (json!({"insert": ""}), "invalid-text"),
+        (json!({"insert": "x".repeat(1025)}), "invalid-text"),
+        (json!({"caret": {"to": 9}}), "invalid-caret"),
+    ] {
+        let answer = edit(&mut engine, change);
+        assert_eq!(answer["error"]["code"], json!(code), "{answer}");
+    }
+    // A disabled entry, a choice and an unknown widget take no edit.
+    for (widget, code) in [
+        ("locked", "disabled"),
+        ("ok", "unknown-widget"),
+        ("nope", "unknown-widget"),
+    ] {
+        let answer = call(
+            &mut engine,
+            json!({"op": "edit", "widget": widget, "edit": {"insert": "a"}}),
+        );
+        assert_eq!(answer["error"]["code"], json!(code), "{widget}");
+    }
+    let answer = call(&mut engine, json!({"op": "enter", "widget": "locked"}));
+    assert_eq!(answer["error"]["code"], json!("disabled"));
+    // Nothing was sent, so nothing is waited for: Enter goes at once.
+    let answer = call(&mut engine, json!({"op": "enter", "widget": "host"}));
+    assert_eq!(answer["event"], ok());
+}
+
+#[test]
+fn a_caret_to_a_position_is_bound_to_the_revision_drawn() {
+    let mut engine = Engine::new();
+    engine.show(&form(Some(1), "ab"));
+    engine.show(&form(Some(2), "abc"));
+    let to = |revision: u64| {
+        let edit = json!({"caret": {"to": 1}});
+        json!({"op": "edit", "widget": "host", "edit": edit, "revision": revision})
+    };
+    // Made on the frame of revision 1, once revision 2 is shown: refused.
+    let answer = call(&mut engine, to(1));
+    assert_eq!(answer["error"]["code"], json!("stale-revision"));
+    let answer = call(&mut engine, to(2));
+    assert_eq!(
+        answer["event"],
+        edited(Some(2), "host", json!({"caret": {"to": 1}}))
+    );
+    // A relative edit made on revision 1 composes on the host's echo: it
+    // is accepted, on the revision it was made on.
+    let answer = call(
+        &mut engine,
+        json!({"op": "edit", "widget": "host", "edit": "backspace", "revision": 1}),
+    );
+    assert_eq!(answer["event"], edited(Some(1), "host", json!("backspace")));
+    // Without a revision, the document shown.
+    let answer = edit(&mut engine, json!({"caret": {"to": 3}}));
+    assert_eq!(
+        answer["event"],
+        edited(Some(2), "host", json!({"caret": {"to": 3}}))
+    );
+}
+
+#[test]
+fn a_press_in_the_text_drawn_moves_the_caret_in_the_value() {
+    let mut engine = Engine::new();
+    // Drawn "a<U+0007>b": positions 0, 1, 9 and 10 of the text drawn are
+    // the boundaries 0, 1, 2 and 3 of the value (TA-57).
+    let answer = engine.show(&form(Some(1), "a\u{7}b"));
+    assert_eq!(
+        answer["display"]["root"]["children"][0]["value"],
+        json!("a<U+0007>b")
+    );
+    for (at, to) in [(0, 0), (1, 1), (5, 1), (6, 2), (9, 2), (10, 3), (99, 3)] {
+        let answer = call(
+            &mut engine,
+            json!({"op": "press", "widget": "host", "at": at, "revision": 1}),
+        );
+        assert_eq!(
+            answer["event"],
+            edited(Some(1), "host", json!({"caret": {"to": to}})),
+            "{at}"
+        );
+    }
+    // Never inside a grapheme cluster: "e" and its combining accent are one.
+    engine.show(&form(Some(2), "e\u{301}x"));
+    for (at, to) in [(1, 0), (2, 2), (3, 3)] {
+        let answer = call(
+            &mut engine,
+            json!({"op": "press", "widget": "host", "at": at}),
+        );
+        assert_eq!(
+            answer["event"],
+            edited(Some(2), "host", json!({"caret": {"to": to}})),
+            "{at}"
+        );
+    }
+    // Bound to the revision drawn, refused on a disabled entry.
+    let answer = call(
+        &mut engine,
+        json!({"op": "press", "widget": "host", "at": 0, "revision": 1}),
+    );
+    assert_eq!(answer["error"]["code"], json!("stale-revision"));
+    let answer = call(
+        &mut engine,
+        json!({"op": "press", "widget": "locked", "at": 0}),
+    );
+    assert_eq!(answer["error"]["code"], json!("disabled"));
+    let answer = call(&mut engine, json!({"op": "press", "widget": "ok", "at": 0}));
+    assert_eq!(answer["error"]["code"], json!("unknown-widget"));
+}
+
+#[test]
+fn a_paste_is_one_insert_without_line_breaks_or_controls() {
+    let mut engine = Engine::new();
+    engine.show(&form(Some(1), ""));
+    let paste = |text: &str| json!({"op": "paste", "widget": "host", "text": text});
+    let answer = call(&mut engine, paste("a\r\nb\nc\td\u{2028}e\u{1B}"));
+    assert_eq!(
+        answer["event"],
+        edited(Some(1), "host", json!({"insert": "a b cd e"}))
+    );
+    // Nothing left, or too long: refused whole, never cut.
+    for text in ["\u{7}\u{1B}".to_owned(), "x".repeat(1025)] {
+        let answer = call(&mut engine, paste(&text));
+        assert_eq!(answer["error"]["code"], json!("invalid-text"));
+    }
+}
+
+#[test]
+fn intents_are_held_while_an_edit_is_in_flight() {
+    let mut engine = Engine::new();
+    let first = form(Some(1), "ab");
+    engine.show(&first);
+    // Nothing in flight: Enter is the screen's Enter at once, the first
+    // enabled choice.
+    let enter = json!({"op": "enter", "widget": "host"});
+    assert_eq!(call(&mut engine, enter.clone())["event"], ok());
+    let answer = edit(&mut engine, json!({"insert": "c"}));
+    assert!(answer["event"].is_object(), "{answer}");
+    // Held, and only the latest held request is kept.
+    for request in [json!({"op": "choose", "choice": "ok"}), enter.clone()] {
+        let answer = call(&mut engine, request);
+        assert_eq!(answer["held"], json!(true), "{answer}");
+        assert_eq!(answer["event"], Value::Null);
+    }
+    // Edits are never held, and one typed while a request is held drops it.
+    let answer = edit(&mut engine, json!({"insert": "d"}));
+    assert!(answer["event"].is_object(), "{answer}");
+    assert_eq!(call(&mut engine, enter.clone())["held"], json!(true));
+    // Still in flight: drawing releases nothing.
+    assert_eq!(released(&mut engine), Value::Null);
+    // Two edits in flight: the answer to the first releases nothing.
+    engine.show(&form(Some(2), "abc"));
+    assert_eq!(released(&mut engine), Value::Null);
+    // The answer to the last: once it is drawn, Enter goes on it, once.
+    engine.show(&form(Some(3), "abcd"));
+    assert_eq!(released(&mut engine), ok());
+    assert_eq!(released(&mut engine), Value::Null);
+    assert_eq!(call(&mut engine, enter)["event"], ok());
+}
+
+#[test]
+fn a_held_request_is_dropped_by_the_next_one_or_another_screen() {
+    let mut engine = Engine::new();
+    let enter = json!({"op": "enter", "widget": "host"});
+    engine.show(&form(Some(1), "ab"));
+    edit(&mut engine, json!({"insert": "c"}));
+    assert_eq!(call(&mut engine, enter.clone())["held"], json!(true));
+    // The answer arrives, but a request comes before it is drawn.
+    engine.show(&form(Some(2), "abc"));
+    let answer = edit(&mut engine, json!({"caret": "left"}));
+    assert!(answer["event"].is_object(), "{answer}");
+    engine.show(&form(Some(3), "abc"));
+    assert_eq!(released(&mut engine), Value::Null);
+    // Another screen: the held request is dropped, nothing is in flight.
+    edit(&mut engine, json!({"insert": "d"}));
+    assert_eq!(call(&mut engine, enter.clone())["held"], json!(true));
+    engine.show(&console(1).to_string());
+    assert_eq!(released(&mut engine), Value::Null);
+    let answer = call(&mut engine, json!({"op": "follow", "widget": "back"}));
+    assert_eq!(answer["event"]["action"], json!({"type": "follow"}));
+    // A refused document drops it too.
+    engine.show(&form(Some(1), "ab"));
+    edit(&mut engine, json!({"insert": "c"}));
+    assert_eq!(call(&mut engine, enter)["held"], json!(true));
+    assert_eq!(engine.show("{}")["ok"], json!(false));
+    engine.show(&form(Some(2), "abc"));
+    assert_eq!(released(&mut engine), Value::Null);
+}
+
+#[test]
+fn without_revisions_nothing_is_held() {
+    let mut engine = Engine::new();
+    engine.show(&form(None, "ab"));
+    let answer = edit(&mut engine, json!({"insert": "c"}));
+    assert_eq!(
+        answer["event"],
+        edited(None, "host", json!({"insert": "c"}))
+    );
+    let answer = call(&mut engine, json!({"op": "enter", "widget": "host"}));
+    assert_eq!(answer["event"], ok());
 }
 
 #[test]

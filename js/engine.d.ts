@@ -39,8 +39,17 @@ export type Focus = Record<string, string | null>;
  */
 export type Untrusted = Record<string, { lines: string[] } | { columns: Record<string, string[]> }>;
 
+/**
+ * The document shown, as the page draws it (MUI-057), when a text of it must
+ * not be drawn as given: the same `manyui-document/1` object, with every text
+ * holding a control escaped with manyui-core's `escape_controls`, literal
+ * text with `escape_untrusted`, and a text entry's caret moved with its
+ * value. IDs, routes and URLs are unchanged. Absent for any other document.
+ */
+export type Display = Record<string, unknown>;
+
 export type Answer =
-  | { ok: true; focus: Focus; event?: Event | null; untrusted?: Untrusted }
+  | { ok: true; focus: Focus; event?: Event | null; untrusted?: Untrusted; display?: Display }
   | { ok: false; error: Refusal };
 
 export type ListKeyName =

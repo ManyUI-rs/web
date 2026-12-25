@@ -2,9 +2,22 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Unicode text in both directions (MUI-057, stage 2; spec branch `unicode-text`, UT-02, UT-10 to UT-13 and UT-30). The pins move to manyui-rs branch `unicode-text` 00f0f47 (stage 1: core and JSON), which adds `unicode-bidi` to the lock; the lock is regenerated on the build machine.
+  - The `text.control` refusal (below) is gone: public text holds any character, right-to-left letters and bidirectional formatting characters included, as `manyui-core` now accepts.
+  - Each text of the document is drawn in its own isolate, a `<bdi dir="auto">` (`unicode-bidi: isolate`), so that it takes the direction of its first strong character, no character of it reorders another text, a label, a separator or a mark, and an embedding or override it leaves open ends with it. This covers the title, group headings, every widget's labels and values, tree and table headers, cells and ancestors, filter options, link labels and targets, the text entry's value (one isolate, caret included) and error, and the tiles' description and announced names. A tile's SVG label is set `unicode-bidi: plaintext`. Texts read the same (`textContent` is unchanged).
+  - The component's root carries the document's `dir` and `lang` when it sets them, and neither otherwise.
+  - Controls (C0, C1, U+2028, U+2029) are never drawn raw: `show` answers, for a document holding one, `display`, a copy of the document with each such text escaped by `manyui-core`'s `escape_controls` (`bell<U+0007>`), and the component draws from it. Text the host marks literal (`literal`, `literal_columns`) is escaped there with `escape_untrusted`, so its overrides and controls are shown, not applied. A text entry's caret moves with its escaped value. IDs, routes and URLs are unchanged, and events still name them. The walk over the widgets has no wildcard arm, so a new widget stops the build at the next pin bump.
+  - Untrusted lines and columns keep their escape in `untrusted`, unchanged (UT-12), and are left out of `display`.
+  - Answers for documents without a control and without literal text are byte-identical; documents with a control or a bidirectional formatting character are now drawn instead of refused. The DOM gains a `bdi` element around each text.
+  - Tests: the engine (byte-identical answers, every text of every widget escaped exactly as core does, the caret, literal text, untrusted text), and in headless Chromium an Arabic tree cell drawn with `dir="auto"`, isolated and right to left, a U+202E applied only within its cell and closed before the status mark after it, a U+0007 shown as `<U+0007>`, the root's `dir` and `lang`, and a literal cell.
+
+  Assisted-by: AI.
+
 ### Fixed
 
-- Public text holding a control or bidirectional formatting character (such as U+202E, U+200F or U+0007) is refused, as `manyui-cli` and `manyui-tui` refuse it (MUI-043): `show` answers `{"code": "text.control", "widget": …}` (the screen ID for the title), the previous document is dropped and nothing is drawn. The browser would otherwise draw it reordered or invisible. Untrusted lines and untrusted columns stay accepted: they are escaped. The check matches every widget without a wildcard, so a new widget in a later `manyui-core` stops the build at the pin bump. Reported by an adopter's probe. Assisted-by: AI.
+- Replaced by MUI-057 (above), before any release. Public text holding a control or bidirectional formatting character (such as U+202E, U+200F or U+0007) is refused, as `manyui-cli` and `manyui-tui` refuse it (MUI-043): `show` answers `{"code": "text.control", "widget": …}` (the screen ID for the title), the previous document is dropped and nothing is drawn. The browser would otherwise draw it reordered or invisible. Untrusted lines and untrusted columns stay accepted: they are escaped. The check matches every widget without a wildcard, so a new widget in a later `manyui-core` stops the build at the pin bump. Reported by an adopter's probe. Assisted-by: AI.
 
 ### Added
 

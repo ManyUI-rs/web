@@ -11,8 +11,16 @@
 //! Links, filters and pagers (MUI-046) give their item intents, checked
 //! against the document shown. Text entries (MUI-048) are drawn read-only
 //! in this stage: no request edits one and no entry event is given.
+//!
+//! Public text holds any character (MUI-057). The page draws each text in
+//! its own isolate, with `dir="auto"`, and the engine gives the page what to
+//! draw for texts that must not be drawn as given: controls escaped with
+//! `manyui-core`'s `escape_controls`, and literal text with
+//! `escape_untrusted`, in `display`, a copy of the document holding them.
+use std::borrow::Cow;
+
 use manyui_core::{
-    escape_untrusted, is_bidi_control, Document, FieldValue, IntentError, Interaction, ItemAction,
+    escape_controls, escape_untrusted, Document, FieldValue, IntentError, Interaction, ItemAction,
     ItemIntent, ListFocus, ListKey, PageStep, Select, TileFocus, TileKey, Widget,
 };
 use manyui_json::{encode_event, Event, JsonError};
@@ -126,6 +134,248 @@ fn checked(document: &Document, widget: String, action: ItemAction) -> Result<Ev
     }
 }
 
+/// Where a public text is in its widget's `manyui-document/1` object.
+#[derive(Clone, Copy)]
+enum Place {
+    /// A member holding a string, such as `label` or `text`.
+    Member(&'static str),
+    /// A field's known value.
+    Known,
+    /// A column's header.
+    Header(usize),
+    /// An ancestor of a tree's rows.
+    Ancestor(usize),
+    /// A cell, by row and column.
+    Cell(usize, usize),
+    /// A tile's label.
+    TileLabel(usize),
+    /// A tile's detail.
+    TileDetail(usize),
+    /// A filter option's label.
+    FilterOption(usize),
+    /// A text entry's value, whose caret follows the escapes.
+    EntryValue(u32),
+}
+
+impl Place {
+    /// The JSON pointer of this text from its widget.
+    fn pointer(self) -> String {
+        match self {
+            Place::Member(name) => format!("/{name}"),
+            Place::Known => "/value/known".to_owned(),
+            Place::Header(column) => format!("/columns/{column}/header"),
+            Place::Ancestor(index) => format!("/ancestors/{index}"),
+            Place::Cell(row, column) => format!("/rows/{row}/cells/{column}"),
+            Place::TileLabel(index) => format!("/tiles/{index}/label"),
+            Place::TileDetail(index) => format!("/tiles/{index}/detail"),
+            Place::FilterOption(index) => format!("/options/{index}/label"),
+            Place::EntryValue(_) => "/value".to_owned(),
+        }
+    }
+}
+
+/// Public text as the page draws it (MUI-057): literal text (UT-13) with
+/// `escape_untrusted`, which shows its bidirectional formatting characters
+/// and controls; any other with `escape_controls`, which shows its controls
+/// only and leaves the rest to the isolate the page draws it in (UT-02,
+/// UT-10).
+fn shown(text: &str, literal: bool) -> Cow<'_, str> {
+    if literal {
+        Cow::Owned(escape_untrusted(text))
+    } else {
+        escape_controls(text)
+    }
+}
+
+/// Call `visit` with each public text of `widget` and of the widgets it
+/// holds: the JSON pointer of the widget, the text's place in it, the text
+/// and whether it is literal. Untrusted lines and columns are left out:
+/// `untrusted` carries them escaped. The match has no wildcard arm: a new
+/// widget in a later `manyui-core` stops the build at the pin bump.
+fn visit_texts(
+    document: &Document,
+    widget: &Widget,
+    path: &str,
+    visit: &mut dyn FnMut(&str, Place, &str, bool),
+) {
+    let id = widget.id();
+    let literal = document.is_literal(id);
+    let mut text = |place: Place, text: &str| visit(path, place, text, literal);
+    match widget {
+        Widget::Group {
+            label, children, ..
+        } => {
+            text(Place::Member("label"), label);
+            for (index, child) in children.iter().enumerate() {
+                visit_texts(document, child, &format!("{path}/children/{index}"), visit);
+            }
+        }
+        Widget::Field { label, value, .. } => {
+            text(Place::Member("label"), label);
+            if let FieldValue::Known(value) = value {
+                text(Place::Known, value);
+            }
+        }
+        Widget::Check { label, .. }
+        | Widget::Step { label, .. }
+        | Widget::Elapsed { label, .. }
+        | Widget::Link { label, .. }
+        | Widget::Pager { label, .. }
+        | Widget::Untrusted { label, .. }
+        | Widget::SecretEntry { label, .. } => text(Place::Member("label"), label),
+        Widget::Text { text: body, .. }
+        | Widget::Muted { text: body, .. }
+        | Widget::Warning { text: body, .. } => text(Place::Member("text"), body),
+        Widget::Choice(choice) => text(Place::Member("label"), &choice.label),
+        Widget::Slot { .. } => {}
+        Widget::Progress { label, unit, .. } => {
+            text(Place::Member("label"), label);
+            if let Some(unit) = unit {
+                text(Place::Member("unit"), unit);
+            }
+        }
+        Widget::Tree {
+            columns,
+            rows,
+            ancestors,
+            ..
+        } => {
+            for (index, column) in columns.iter().enumerate() {
+                text(Place::Header(index), &column.header);
+            }
+            for (index, ancestor) in ancestors.iter().enumerate() {
+                text(Place::Ancestor(index), ancestor);
+            }
+            for (row, cells) in rows.iter().map(|row| &row.cells).enumerate() {
+                visit_cells(document, id, path, row, cells, visit);
+            }
+        }
+        Widget::Table { columns, rows, .. } => {
+            for (index, column) in columns.iter().enumerate() {
+                text(Place::Header(index), &column.header);
+            }
+            for (row, cells) in rows.iter().map(|row| &row.cells).enumerate() {
+                visit_cells(document, id, path, row, cells, visit);
+            }
+        }
+        Widget::Tiles {
+            tiles, fallback, ..
+        } => {
+            text(Place::Member("fallback"), fallback);
+            for (index, tile) in tiles.iter().enumerate() {
+                if let Some(label) = &tile.label {
+                    text(Place::TileLabel(index), label);
+                }
+                if let Some(detail) = &tile.detail {
+                    text(Place::TileDetail(index), detail);
+                }
+            }
+        }
+        Widget::Status { label, value, .. } => {
+            text(Place::Member("label"), label);
+            text(Place::Member("value"), value);
+        }
+        Widget::Filter { label, options, .. } => {
+            text(Place::Member("label"), label);
+            for (index, option) in options.iter().enumerate() {
+                text(Place::FilterOption(index), &option.label);
+            }
+        }
+        Widget::Drawing {
+            name, text: body, ..
+        } => {
+            text(Place::Member("name"), name);
+            text(Place::Member("text"), body);
+        }
+        Widget::Instrument {
+            name,
+            text: body,
+            display,
+            ..
+        } => {
+            text(Place::Member("name"), name);
+            text(Place::Member("text"), body);
+            if let Some(display) = display {
+                text(Place::Member("display"), display);
+            }
+        }
+        Widget::TextEntry {
+            label,
+            value,
+            caret,
+            error,
+            ..
+        } => {
+            text(Place::Member("label"), label);
+            text(Place::EntryValue(*caret), value);
+            if let Some(error) = error {
+                text(Place::Member("error"), error);
+            }
+        }
+    }
+}
+
+/// The cells of one row of the tree or table `widget`, but those of its
+/// untrusted columns.
+fn visit_cells(
+    document: &Document,
+    widget: &str,
+    path: &str,
+    row: usize,
+    cells: &[String],
+    visit: &mut dyn FnMut(&str, Place, &str, bool),
+) {
+    for (column, cell) in cells.iter().enumerate() {
+        if !document.is_untrusted_column(widget, column) {
+            let literal = document.is_literal_column(widget, column);
+            visit(path, Place::Cell(row, column), cell, literal);
+        }
+    }
+}
+
+/// Every public text of the document, the title first (never literal).
+fn visit_document(document: &Document, visit: &mut dyn FnMut(&str, Place, &str, bool)) {
+    visit("", Place::Member("title"), document.title(), false);
+    visit_texts(document, document.root(), "/root", visit);
+    for (index, widget) in document.footer().iter().enumerate() {
+        visit_texts(document, widget, &format!("/footer/{index}"), visit);
+    }
+}
+
+/// The document as the page draws it, when it differs from the one given:
+/// `json`, the document shown, with every public text replaced by what
+/// [`shown`] gives, and a text entry's caret moved to the same place in its
+/// escaped value. IDs, routes and URLs are left as they are: events name
+/// them. `None` when no text changes, so that the answer for any other
+/// document is unchanged.
+fn display_json(document: &Document, json: &str) -> Option<Value> {
+    let mut changed = false;
+    visit_document(document, &mut |_, _, text, literal| {
+        changed |= shown(text, literal) != text;
+    });
+    if !changed {
+        return None;
+    }
+    let mut display: Value = serde_json::from_str(json).ok()?;
+    visit_document(document, &mut |path, place, text, literal| {
+        let drawn = shown(text, literal);
+        if drawn == text {
+            return;
+        }
+        if let Place::EntryValue(caret) = place {
+            let before: String = text.chars().take(caret as usize).collect();
+            let caret = shown(&before, literal).chars().count();
+            if let Some(slot) = display.pointer_mut(&format!("{path}/caret")) {
+                *slot = json!(caret);
+            }
+        }
+        if let Some(slot) = display.pointer_mut(&format!("{path}{}", place.pointer())) {
+            *slot = json!(drawn);
+        }
+    });
+    Some(display)
+}
+
 /// Untrusted text escaped with `manyui-core`'s `escape_untrusted`, the same
 /// function every renderer uses (MUI-043, MUI-046), so that the page draws
 /// exactly these strings: by widget ID, the lines of an untrusted widget
@@ -133,116 +383,6 @@ fn checked(document: &Document, widget: String, action: ItemAction) -> Result<Ev
 /// columns, by column index then held row (`{"columns": {"1": [...]}}`).
 /// `None` when the document holds no untrusted text, so that the answer for
 /// any other document is unchanged.
-/// Whether public text holds a character it is never drawn with: a control
-/// or a bidirectional formatting character (MUI-043). `manyui-cli` and
-/// `manyui-tui` refuse such text; a browser would draw it reordered or
-/// invisible, so the engine refuses it too.
-fn unsafe_char(text: &str) -> bool {
-    text.chars().any(|c| c.is_control() || is_bidi_control(c))
-}
-
-fn some_unsafe(text: &Option<String>) -> bool {
-    text.as_deref().is_some_and(unsafe_char)
-}
-
-/// The cells of `widget`'s rows, but its untrusted columns, which are
-/// escaped before they are drawn (MUI-046).
-fn cells_unsafe(document: &Document, widget: &str, cells: &[String]) -> bool {
-    cells
-        .iter()
-        .enumerate()
-        .any(|(column, cell)| !document.is_untrusted_column(widget, column) && unsafe_char(cell))
-}
-
-/// The ID of a widget whose public text holds an unsafe character, or the
-/// screen ID when it is the title. Untrusted lines and columns are escaped,
-/// so they may hold any character. The match has no wildcard arm: a new
-/// widget in a later `manyui-core` stops the build at the pin bump.
-fn unsafe_text(document: &Document) -> Option<String> {
-    if unsafe_char(document.title()) {
-        return Some(document.screen_id().to_owned());
-    }
-    let body = document.entries().into_iter().map(|entry| entry.widget);
-    for widget in body.chain(document.footer()) {
-        let found = match widget {
-            Widget::Group { label, .. }
-            | Widget::Field {
-                label,
-                value: FieldValue::Unknown | FieldValue::NotProvided,
-                ..
-            }
-            | Widget::Check { label, .. }
-            | Widget::Step { label, .. }
-            | Widget::Elapsed { label, .. }
-            | Widget::Link { label, .. }
-            | Widget::Pager { label, .. }
-            | Widget::Untrusted { label, .. }
-            | Widget::SecretEntry { label, .. } => unsafe_char(label),
-            Widget::Text { text, .. }
-            | Widget::Muted { text, .. }
-            | Widget::Warning { text, .. } => unsafe_char(text),
-            Widget::Field {
-                label,
-                value: FieldValue::Known(value),
-                ..
-            } => unsafe_char(label) || unsafe_char(value),
-            Widget::Choice(choice) => unsafe_char(&choice.label),
-            Widget::Slot { .. } => false,
-            Widget::Progress { label, unit, .. } => unsafe_char(label) || some_unsafe(unit),
-            Widget::Tree {
-                id,
-                columns,
-                rows,
-                ancestors,
-                ..
-            } => {
-                columns.iter().any(|column| unsafe_char(&column.header))
-                    || ancestors.iter().any(|label| unsafe_char(label))
-                    || rows
-                        .iter()
-                        .any(|row| cells_unsafe(document, id, &row.cells))
-            }
-            Widget::Table {
-                id, columns, rows, ..
-            } => {
-                columns.iter().any(|column| unsafe_char(&column.header))
-                    || rows
-                        .iter()
-                        .any(|row| cells_unsafe(document, id, &row.cells))
-            }
-            Widget::Tiles {
-                tiles, fallback, ..
-            } => {
-                unsafe_char(fallback)
-                    || tiles
-                        .iter()
-                        .any(|tile| some_unsafe(&tile.label) || some_unsafe(&tile.detail))
-            }
-            Widget::Status { label, value, .. } => unsafe_char(label) || unsafe_char(value),
-            Widget::Filter { label, options, .. } => {
-                unsafe_char(label) || options.iter().any(|option| unsafe_char(&option.label))
-            }
-            Widget::Drawing { name, text, .. } => unsafe_char(name) || unsafe_char(text),
-            Widget::Instrument {
-                name,
-                text,
-                display,
-                ..
-            } => unsafe_char(name) || unsafe_char(text) || some_unsafe(display),
-            Widget::TextEntry {
-                label,
-                value,
-                error,
-                ..
-            } => unsafe_char(label) || unsafe_char(value) || some_unsafe(error),
-        };
-        if found {
-            return Some(widget.id().to_owned());
-        }
-    }
-    None
-}
-
 fn untrusted_json(document: &Document) -> Option<Value> {
     let mut widgets = serde_json::Map::new();
     for entry in document.entries() {
@@ -305,12 +445,6 @@ impl Engine {
                 return json!({ "ok": false, "error": error_json(&error) });
             }
         };
-        // Public text a browser would draw reordered or invisible: refused,
-        // and nothing stays drawn (MUI-043).
-        if let Some(widget) = unsafe_text(&document) {
-            self.clear();
-            return json!({ "ok": false, "error": { "code": "text.control", "widget": widget } });
-        }
         match &self.document {
             // A new revision of the same screen: focus follows (MUI-027).
             Some(previous) if previous.screen_id() == document.screen_id() => {
@@ -346,10 +480,14 @@ impl Engine {
             }
         }
         let untrusted = untrusted_json(&document);
+        let display = display_json(&document, json);
         self.document = Some(document);
         let mut answer = json!({ "ok": true, "focus": self.focus_json() });
         if let Some(untrusted) = untrusted {
             answer["untrusted"] = untrusted;
+        }
+        if let Some(display) = display {
+            answer["display"] = display;
         }
         answer
     }

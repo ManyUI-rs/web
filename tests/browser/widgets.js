@@ -1,7 +1,8 @@
 // Runs in the page; writes `{passed, failed: [...]}` into #result. The
 // widgets of manyui-core c61a68e: links, status, filters and pagers,
 // untrusted text and columns (MUI-046), secret and text entries (MUI-047,
-// MUI-048), drawing areas (MUI-055) and instruments (MUI-056).
+// MUI-048), drawing areas (MUI-055) and instruments (MUI-056); Unicode
+// text in both directions (MUI-057).
 import { init } from "/js/engine.js";
 import { mount } from "/js/component.js";
 
@@ -140,7 +141,9 @@ try {
   const lines = [...log.querySelectorAll(".manyui-untrusted-line")].map((p) => p.textContent);
   check("untrusted lines escaped", JSON.stringify(lines) === JSON.stringify(["<ESC>]0;owned<U+0007>", "<<ESC>", "<<b>bold<</b><U+200B>"]),
     JSON.stringify(lines));
-  check("untrusted text is never markup", !host.querySelector("b") && log.querySelectorAll("*").length === 4);
+  // A heading and three lines, each text in its isolate.
+  check("untrusted text is never markup", !host.querySelector("b") && log.querySelectorAll("*:not(bdi)").length === 4
+    && log.querySelectorAll("bdi").length === 4);
   check("untrusted apart", getComputedStyle(log).borderTopStyle === "dashed");
   const headers = [...host.querySelectorAll('[data-widget="events"] th')].map((th) => th.textContent);
   check("untrusted column marked", headers.join("|") === "Time|Message (unverified)", headers.join("|"));
@@ -206,6 +209,72 @@ try {
   check("french instrument", $(".manyui-instrument")?.textContent === "Inlet pressure\u202f: 4.2 bar, normal");
   check("no external link opens by default", !$('a[href]'));
   french.unmount();
+
+  // Unicode text in both directions (MUI-057): each text in its own
+  // isolate, controls as manyui-core escapes them.
+  const unicode = mount(host, { manyui, onError: (error) => errors.push(error) });
+  const arabic = "\u0627\u0644\u0642\u0631\u0635";
+  const tags = (cells, extra = {}) => ({
+    version: "manyui-document/1", screen_id: "tags", title: "Tags", ...extra,
+    root: {
+      type: "group", id: "g", label: "",
+      children: [
+        {
+          type: "tree", id: "tree",
+          columns: [{ header: "Tag", align: "start" }, { header: "Notes", align: "end" }],
+          rows: cells.map((cell, index) => ({
+            id: `t${index}`, depth: 0, expandable: false, expanded: false, cells: [cell, "3"],
+          })),
+        },
+        { type: "status", id: "phase", label: "Phase", value: "ab\u202Ecd", tone: "caution" },
+      ],
+    },
+  });
+  check("unicode render", unicode.render(tags([arabic, "x\u202Eyz", "bell\u0007"])), JSON.stringify(errors.at(-1)));
+  const first = () => [...host.querySelectorAll('[data-widget="tree"] tbody tr')].map((tr) => tr.cells[0].querySelector("bdi"));
+  let cell = first();
+  check("an Arabic cell is drawn with dir=auto", cell[0]?.getAttribute("dir") === "auto" && cell[0].textContent === arabic);
+  check("an Arabic cell is isolated", cell[0] && getComputedStyle(cell[0]).unicodeBidi === "isolate");
+  check("an Arabic cell runs right to left", cell[0] && getComputedStyle(cell[0]).direction === "rtl",
+    cell[0] && getComputedStyle(cell[0]).direction);
+  check("a left-to-right cell stays left to right", cell[1] && getComputedStyle(cell[1]).direction === "ltr");
+  // An override in a cell applies within its isolate: "yz" is drawn "zy",
+  // and the text is not escaped.
+  const box = (node, from, to) => {
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    return range.getBoundingClientRect();
+  };
+  const overridden = cell[1]?.firstChild;
+  check("an override is kept as given", overridden?.data === "x\u202Eyz", JSON.stringify(overridden?.data));
+  check("an override applies within its cell", overridden && box(overridden, 3, 4).right <= box(overridden, 2, 3).left + 0.5);
+  check("an override stays inside its isolate", cell[1] && cell[1].getBoundingClientRect().right
+    <= cell[1].closest("td").getBoundingClientRect().right + 0.5);
+  // An override left open is closed at the end of its text: the mark after
+  // the status's value is not reordered.
+  const status = $(".manyui-status");
+  const value = status?.querySelectorAll("bdi")[1];
+  const mark = status?.lastChild;
+  check("status text with an override", status?.textContent === "Phase: ab\u202Ecd (caution)", status?.textContent);
+  check("an override never reaches the next text", value && mark?.nodeType === Node.TEXT_NODE
+    && value.getBoundingClientRect().right <= box(mark, 0, mark.data.length).left + 0.5);
+  // A control is shown as manyui-core's escape, never raw.
+  check("a bell is shown as its escape", cell[2]?.textContent === "bell<U+0007>", JSON.stringify(cell[2]?.textContent));
+  check("no control in the page", !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(host.querySelector(".manyui").textContent.replace(/[\n\t ]/g, "")));
+  // The root carries the document's direction and language, only when set.
+  check("rtl render", unicode.render(tags([arabic], { dir: "rtl", lang: "ar" })));
+  const root = host.querySelector(".manyui");
+  check("root dir and lang", root.getAttribute("dir") === "rtl" && root.getAttribute("lang") === "ar");
+  check("title isolated", $(".manyui-title bdi")?.getAttribute("dir") === "auto");
+  check("plain render", unicode.render(tags(["plain"])));
+  check("no dir or lang when unset", !root.hasAttribute("dir") && !root.hasAttribute("lang"));
+  // Literal text (UT-13): the override shown, not applied.
+  check("literal render", unicode.render(tags(["x\u202Eyz"], { literal_columns: [{ widget: "tree", column: 0 }] })));
+  cell = first();
+  check("a literal cell shows its override", cell[0]?.textContent === "x<U+202E>yz", JSON.stringify(cell[0]?.textContent));
+  check("bad dir refused", !unicode.render(tags(["x"], { dir: "auto" })) && errors.at(-1)?.code === "dir", JSON.stringify(errors.at(-1)));
+  unicode.unmount();
   check("unmount removes everything", host.children.length === 0);
 } catch (error) {
   results.failed.push(`exception ${error?.stack ?? error}`);

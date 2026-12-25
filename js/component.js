@@ -11,6 +11,14 @@
 // `drawing_text`, `instrument_text`). Untrusted text is drawn only as the
 // engine escaped it, with manyui-core's `escape_untrusted`, and always as
 // text, never as markup.
+//
+// Public text holds any character (MUI-057). Each text of the document is
+// drawn in its own bidirectional isolate, a `<bdi dir="auto">`, so that no
+// character of one text reorders another, a label, a separator or a mark,
+// and an embedding it leaves open is closed at its end (UT-10, UT-11).
+// Texts holding controls, and literal text (UT-13), are drawn as the engine
+// escaped them with manyui-core, from the copy of the document it answers
+// in `display` (UT-02). The root carries the document's `dir` and `lang`.
 
 const SVG = "http://www.w3.org/2000/svg";
 const GRID = 10000;
@@ -151,7 +159,9 @@ class Component {
       this.#options.onError?.(answer.error);
       return false;
     }
-    this.#document = JSON.parse(text);
+    // The engine's copy when a text must be drawn escaped (MUI-057); IDs,
+    // routes and URLs are the same in both.
+    this.#document = answer.display ?? JSON.parse(text);
     this.#focus = answer.focus;
     this.#untrusted = answer.untrusted ?? {};
     this.#pending = null;
@@ -251,7 +261,16 @@ class Component {
     }
     const title = document.createElement("h2");
     title.className = "manyui-title";
-    title.textContent = doc.title;
+    title.append(bdi(doc.title));
+    // The screen's base direction and language, when the document sets
+    // them; otherwise those of the page (MUI-057).
+    for (const name of ["dir", "lang"]) {
+      if (doc[name] === undefined) {
+        this.#root.removeAttribute(name);
+      } else {
+        this.#root.setAttribute(name, doc[name]);
+      }
+    }
     this.#root.replaceChildren(title, body, footer);
     if (active) {
       const same = part === undefined ? "" : `[data-part="${CSS.escape(part)}"]`;
@@ -287,17 +306,19 @@ class Component {
 
   #widget(widget) {
     const labels = this.#labels;
-    const el = (tag, className, text) => {
+    // An element holding `parts`: strings are the renderer's own text,
+    // nodes are document text already isolated (`bdi`).
+    const el = (tag, className, ...parts) => {
       const node = document.createElement(tag);
       if (className) node.className = className;
-      if (text !== undefined) node.textContent = text;
+      node.append(...parts);
       return node;
     };
     switch (widget.type) {
       case "group": {
         const section = el("section", "manyui-group");
         if (widget.label) {
-          const heading = el("h3", null, widget.label);
+          const heading = el("h3", null, bdi(widget.label));
           heading.id = `${this.#id}-${widget.id}-label`;
           section.setAttribute("aria-labelledby", heading.id);
           section.append(heading);
@@ -308,34 +329,30 @@ class Component {
         return section;
       }
       case "text":
-        return el("p", "manyui-text", widget.text);
+        return el("p", "manyui-text", bdi(widget.text));
       case "muted":
-        return el("p", "manyui-muted", widget.text);
-      case "warning": {
-        const p = el("p", "manyui-warning");
-        p.append(el("strong", null, labels.warning), ` ${widget.text}`);
-        return p;
-      }
+        return el("p", "manyui-muted", bdi(widget.text));
+      case "warning":
+        return el("p", "manyui-warning", el("strong", null, labels.warning), " ", bdi(widget.text));
       case "field": {
         const dl = el("dl", "manyui-field");
         const value =
           typeof widget.value === "object"
-            ? widget.value.known
+            ? bdi(widget.value.known)
             : widget.value === "unknown"
               ? labels.unknown
               : labels.notProvided;
-        dl.append(el("dt", null, widget.label), el("dd", null, value));
+        dl.append(el("dt", null, bdi(widget.label)), el("dd", null, value));
         return dl;
       }
       case "check":
-        return el("p", `manyui-check manyui-${widget.state}`, `${widget.label}: ${labels.check[widget.state]}`);
+        return el("p", `manyui-check manyui-${widget.state}`, bdi(widget.label), `: ${labels.check[widget.state]}`);
       case "step":
-        return el("p", `manyui-step manyui-${widget.state}`, `${labels.step[widget.state]} ${widget.label}`);
+        return el("p", `manyui-step manyui-${widget.state}`, `${labels.step[widget.state]} `, bdi(widget.label));
       case "elapsed": {
         const s = widget.seconds;
         const time = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-        const p = el("p", `manyui-elapsed${widget.running ? " manyui-running" : ""}`, `${widget.label} ${time}`);
-        return p;
+        return el("p", `manyui-elapsed${widget.running ? " manyui-running" : ""}`, bdi(widget.label), ` ${time}`);
       }
       case "progress": {
         const p = el("p", "manyui-progress");
@@ -344,11 +361,12 @@ class Component {
         if (widget.total !== undefined) bar.value = widget.done;
         bar.setAttribute("aria-label", widget.label);
         const amount = widget.total !== undefined ? `${widget.done} / ${widget.total}` : `${widget.done}`;
-        p.append(`${widget.label} `, bar, ` ${amount}${widget.unit ? ` ${widget.unit}` : ""}`);
+        p.append(bdi(widget.label), " ", bar, ` ${amount}`);
+        if (widget.unit) p.append(" ", bdi(widget.unit));
         return p;
       }
       case "choice": {
-        const button = el("button", "manyui-choice", widget.label);
+        const button = el("button", "manyui-choice", bdi(widget.label));
         button.type = "button";
         button.disabled = !widget.enabled;
         button.dataset.choice = widget.id;
@@ -366,7 +384,7 @@ class Component {
         // The tone's word, for caution and critical, keeps it apart without
         // colour; the colour is a token the host sets (MUI-046).
         return el("p", `manyui-status manyui-status-${widget.tone}`,
-          statusText(labels, widget.label, widget.value, widget.tone));
+          ...statusParts(labels, widget.label, widget.value, widget.tone));
       case "filter":
         return this.#filter(widget);
       case "pager":
@@ -375,12 +393,12 @@ class Component {
         // Apart and labelled, each line as the engine escaped it (MUI-043).
         const section = el("section", "manyui-untrusted");
         const heading = el("h3", "manyui-untrusted-label",
-          `${widget.label} (${labels.untrusted})${labels.separator.trimEnd()}`);
+          bdi(widget.label), ` (${labels.untrusted})${labels.separator.trimEnd()}`);
         heading.id = `${this.#id}-${widget.id}-label`;
         section.setAttribute("aria-labelledby", heading.id);
         section.append(heading);
         for (const line of this.#untrusted[widget.id]?.lines ?? []) {
-          section.append(el("p", "manyui-untrusted-line", line));
+          section.append(el("p", "manyui-untrusted-line", bdi(line)));
         }
         return section;
       }
@@ -389,20 +407,20 @@ class Component {
         // never the mask (MUI-047). Nothing is live: a redraw while typing
         // announces nothing.
         const p = el("p", "manyui-secret");
-        const mask = el("span", null, secretEntryText(labels, widget));
+        const mask = el("span", null, ...secretEntryText(labels, widget));
         mask.setAttribute("aria-hidden", "true");
-        p.append(mask, el("span", "manyui-hidden", secretEntrySpoken(labels, widget)));
+        p.append(mask, el("span", "manyui-hidden", ...secretEntrySpoken(labels, widget)));
         return p;
       }
       case "text_entry":
         return this.#textEntry(widget);
       case "drawing":
         // The host's text equivalent, never the strokes (MUI-055).
-        return el("p", "manyui-drawing", `${widget.name}${labels.separator}${widget.text}`);
+        return el("p", "manyui-drawing", bdi(widget.name), labels.separator, bdi(widget.text));
       case "instrument": {
         // Its text equivalent, as the TUI draws it (MUI-056); drawing the
         // instrument itself is a later stage.
-        const p = el("p", "manyui-instrument", `${widget.name}${labels.separator}${widget.text}`);
+        const p = el("p", "manyui-instrument", bdi(widget.name), labels.separator, bdi(widget.text));
         p.dataset.kind = widget.kind;
         return p;
       }
@@ -430,17 +448,17 @@ class Component {
     table.setAttribute("aria-rowcount", String(total + 1));
     if (widget.ancestors?.length) {
       const caption = document.createElement("caption");
-      caption.textContent = widget.ancestors.join(" / ");
+      widget.ancestors.forEach((ancestor, index) => caption.append(...(index ? [" / "] : []), bdi(ancestor)));
       table.append(caption);
     }
     const head = table.createTHead().insertRow();
     head.setAttribute("aria-rowindex", "1");
     widget.columns.forEach((column, index) => {
       const th = document.createElement("th");
-      th.textContent = column.header;
+      th.append(bdi(column.header));
       th.className = `manyui-${column.align}`;
       if (untrusted[index]) {
-        th.textContent = `${column.header} (${this.#labels.untrusted})`;
+        th.append(` (${this.#labels.untrusted})`);
         th.classList.add("manyui-untrusted-header");
       }
       if (widget.sort?.column === index) {
@@ -479,9 +497,9 @@ class Component {
           mark.setAttribute("aria-hidden", "true");
           mark.textContent = row.expandable ? (row.expanded ? "▾ " : "▸ ") : "  ";
           if (row.expandable) mark.dataset.expanded = String(row.expanded);
-          td.append(mark, cell);
+          td.append(mark, bdi(cell));
         } else {
-          td.textContent = cell;
+          td.append(bdi(cell));
         }
       });
     });
@@ -586,10 +604,10 @@ class Component {
       link = document.createElement("span");
       link.className = "manyui-link-text";
     }
-    link.textContent = widget.label;
+    link.append(bdi(widget.label));
     const target = document.createElement("span");
     target.className = "manyui-link-target";
-    target.textContent = ` <${to}>`;
+    target.append(" <", bdi(to), ">");
     p.append(link, target);
     return p;
   }
@@ -613,7 +631,7 @@ class Component {
     const name = document.createElement("span");
     name.className = "manyui-filter-label";
     name.id = `${this.#id}-${widget.id}-label`;
-    name.textContent = `${widget.label}${labels.separator}`;
+    name.append(bdi(widget.label), labels.separator);
     group.setAttribute("aria-labelledby", name.id);
     group.append(name);
     for (const option of widget.options) {
@@ -627,7 +645,7 @@ class Component {
       const mark = document.createElement("span");
       mark.setAttribute("aria-hidden", "true");
       mark.textContent = chosen ? "[x] " : "[ ] ";
-      button.append(mark, option.label);
+      button.append(mark, bdi(option.label));
       button.addEventListener("click", () => this.#call({ op: "filter", widget: widget.id, option: option.id }));
       group.append(button);
     }
@@ -644,7 +662,7 @@ class Component {
     const name = document.createElement("span");
     name.className = "manyui-pager-label";
     name.id = `${this.#id}-${widget.id}-label`;
-    name.textContent = widget.label;
+    name.append(bdi(widget.label));
     group.setAttribute("aria-labelledby", name.id);
     const move = (step, text, label) => {
       const button = document.createElement("button");
@@ -677,7 +695,7 @@ class Component {
     label.id = `${this.#id}-${widget.id}-label`;
     // `{label}{separator}{value}` as text renderers draw it, with the value
     // in the field (MUI-049: a heading drops its trailing whitespace).
-    label.textContent = `${widget.label}${labels.separator.trimEnd()}`;
+    label.append(bdi(widget.label), labels.separator.trimEnd());
     if (!widget.enabled) {
       const off = document.createElement("span");
       off.className = "manyui-entry-unavailable";
@@ -691,12 +709,15 @@ class Component {
     field.setAttribute("aria-readonly", "true");
     field.setAttribute("aria-labelledby", label.id);
     if (!widget.enabled) field.setAttribute("aria-disabled", "true");
-    // The caret counts scalar values, as the string's iterator does.
+    // The caret counts scalar values, as the string's iterator does; the
+    // value, caret included, is one isolate (MUI-057).
     const chars = Array.from(widget.value);
     const caret = document.createElement("span");
     caret.className = "manyui-caret";
     caret.setAttribute("aria-hidden", "true");
-    field.append(chars.slice(0, widget.caret).join(""), caret, chars.slice(widget.caret).join(""));
+    const value = bdi();
+    value.append(chars.slice(0, widget.caret).join(""), caret, chars.slice(widget.caret).join(""));
+    field.append(value);
     box.append(label, field);
     if (widget.error !== undefined) {
       const error = document.createElement("p");
@@ -704,7 +725,7 @@ class Component {
       error.id = `${this.#id}-${widget.id}-error`;
       const prefix = document.createElement("strong");
       prefix.textContent = labels.warning;
-      error.append(prefix, ` ${widget.error}`);
+      error.append(prefix, " ", bdi(widget.error));
       field.setAttribute("aria-describedby", error.id);
       field.setAttribute("aria-invalid", "true");
       box.append(error);
@@ -728,7 +749,7 @@ class Component {
       const description = document.createElement("p");
       description.className = "manyui-hidden";
       description.id = `${this.#id}-${widget.id}-description`;
-      description.textContent = widget.fallback;
+      description.append(bdi(widget.fallback));
       box.setAttribute("aria-describedby", description.id);
       box.append(description);
     }
@@ -820,8 +841,8 @@ class Component {
       place(outer, 1);
       place(inner, 3);
       const tile = chosen?.tile;
-      live.textContent = tile ? [tile.label, tile.detail].filter(Boolean).join(", ") : "";
-      name.textContent = tile && !chosen.named ? [tile.label, tile.detail].filter(Boolean).join("  ") : "";
+      live.replaceChildren(...(tile ? joined([tile.label, tile.detail], ", ") : []));
+      name.replaceChildren(...(tile && !chosen.named ? joined([tile.label, tile.detail], "  ") : []));
       name.hidden = !name.textContent;
     };
     refocus(selected);
@@ -871,33 +892,50 @@ class Component {
   }
 }
 
-/** manyui-core's `status_text`. */
-function statusText(labels, label, value, tone) {
+/**
+ * Document text in its own bidirectional isolate, whose direction is that of
+ * its first strong character (MUI-057, UT-10). Always text, never markup.
+ */
+function bdi(text) {
+  const node = document.createElement("bdi");
+  node.dir = "auto";
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** The texts that are set, each isolated, joined by `separator`. */
+function joined(texts, separator) {
+  return texts.filter(Boolean).flatMap((text, index) => (index ? [separator, bdi(text)] : [bdi(text)]));
+}
+
+/** manyui-core's `status_text`, its label and value isolated. */
+function statusParts(labels, label, value, tone) {
   const mark = tone === "caution" ? labels.caution : tone === "critical" ? labels.critical : null;
-  const text = `${label}${labels.separator}${value}`;
-  return mark ? `${text} (${mark})` : text;
+  const parts = [bdi(label), labels.separator, bdi(value)];
+  return mark ? [...parts, ` (${mark})`] : parts;
 }
 
 /** manyui-core's `secret_entry_text_with`: the label, then one `*` a character. */
 function secretEntryText(labels, { label, repeat, length, cursor }) {
-  let text = "";
+  const parts = [];
   if (label) {
-    text = `${label}${repeat === "first" ? " (1/2)" : repeat === "second" ? " (2/2)" : ""}${labels.separator}`;
+    parts.push(bdi(label), `${repeat === "first" ? " (1/2)" : repeat === "second" ? " (2/2)" : ""}${labels.separator}`);
   }
-  text += "*".repeat(Math.min(length, SECRET_MASK_DRAWN));
-  if (length > SECRET_MASK_DRAWN) text += "+";
-  if (cursor) text += "_";
-  return text;
+  let mask = "*".repeat(Math.min(length, SECRET_MASK_DRAWN));
+  if (length > SECRET_MASK_DRAWN) mask += "+";
+  if (cursor) mask += "_";
+  parts.push(mask);
+  return parts;
 }
 
 /** manyui-core's `secret_entry_spoken`: never the mask. */
 function secretEntrySpoken(labels, { label, repeat, length }) {
-  const parts = label ? [label] : [];
-  if (repeat === "first") parts.push(labels.firstOfTwo);
-  if (repeat === "second") parts.push(labels.confirmation);
-  parts.push(labels.maskedField);
-  parts.push(length === 0 ? labels.empty : length === 1 ? `1 ${labels.character}` : `${length} ${labels.characters}`);
-  return parts.join(", ");
+  const words = [];
+  if (repeat === "first") words.push(labels.firstOfTwo);
+  if (repeat === "second") words.push(labels.confirmation);
+  words.push(labels.maskedField);
+  words.push(length === 0 ? labels.empty : length === 1 ? `1 ${labels.character}` : `${length} ${labels.characters}`);
+  return label ? [bdi(label), `, ${words.join(", ")}`] : [words.join(", ")];
 }
 
 /** The CSS colour of a tone (MUI-030). */

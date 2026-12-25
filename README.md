@@ -14,9 +14,10 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
 
 ## Layout
 
-- `src/`: the engine, `manyui-core` and `manyui-json` pinned by revision (manyui-rs `c61a68e`), built to `manyui_web.wasm`.
+- `src/`: the engine, `manyui-core` and `manyui-json` pinned by revision (manyui-rs `00f0f47`, branch `unicode-text`), built to `manyui_web.wasm`.
   - The module imports nothing. The page passes JSON in its memory: a `manyui-document/1` document to `manyui_show`, and requests (a key, a pointer, a choice, a link followed, a filter's option, a pager's move, `shown` after each draw) to `manyui_call`. Answers are JSON with the focus to draw and a `manyui-intent/1` event for the host, or a refusal carrying a stable code and IDs (and the trait name, for an instrument), never document text.
   - A document holding untrusted text gets it back in `untrusted`, escaped by `manyui-core`'s `escape_untrusted`, for the page to draw as it is.
+  - Public text holds any character (MUI-057). A document holding a control (C0, C1, U+2028, U+2029) or literal text gets back `display`: the same document, with each such text escaped by `manyui-core` (`escape_controls`, or `escape_untrusted` for literal text), for the page to draw instead. Any other document's answer has no `display`.
 - `js/engine.js` and `js/engine.d.ts`: an ES module with no dependencies.
   - `init(url | Response | bytes | Module)` loads the module from where the host serves it; nothing is fetched implicitly.
   - `engine()` gives one engine per component, with `show`, `call` and `drop`.
@@ -34,6 +35,7 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
     - a secret entry as its mask only (`Passphrase (1/2): ***_`), with its spoken form for screen readers;
     - a text entry read-only: its label, the value with its caret, and the error as a warning. Typing into it is a later stage;
     - a drawing area and an instrument as their text equivalent, `name: text`, as the TUI draws them.
+  - Text in both directions (MUI-057): each text of the document is drawn in its own `<bdi dir="auto">`, an isolate in the direction of its first strong character, so that a right-to-left name or an override never reorders a label, a separator or another text. The root carries the document's `dir` and `lang` when it sets them. Controls are shown as their escape (`<U+0007>`), never raw.
   - Keys go through the engine.
   - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile, a tree row or a table row with `activateOn: "click"` (a click with Ctrl, Shift, Alt or Meta only selects). Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander selects and toggles the row, and never activates it.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.

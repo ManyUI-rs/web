@@ -69,7 +69,7 @@ Targets are at least 44 px, and the page never scrolls sideways. The product's A
 
 ## Build and test
 
-The toolchain is pinned in `nix/shell.nix`, at the nixpkgs revision of `nix/pins.json` (no flake): rustc, cargo and lld, bun 1.4 and TypeScript 7.0 (`tsc`), node and Chromium. bun and tsc come from there, never from npm: `package.json` has no dependencies, and nothing is installed into the repository.
+The toolchain is pinned in `nix/shell.nix`, at the nixpkgs revision of `nix/pins.json` (no flake): rustc, cargo and lld, bun 1.4 and TypeScript 7.0 (`tsc`), node, Chromium and brotli. bun and tsc come from there, never from npm: `package.json` has no dependencies, and nothing is installed into the repository.
 
 ```sh
 nix-shell nix/shell.nix                               # the pinned toolchain

@@ -50,6 +50,19 @@ bun build "$@" --no-bundle --root ts --outdir "$out" \
 # sets declaration and emitDeclarationOnly; tsconfig.json is strict).
 tsc -p tsconfig.build.json --outDir "$out"
 
+# tsc drops every comment before the first declaration, so each .d.ts gets
+# its licence header here (REUSE); the modules keep theirs, a /*! */
+# comment, which bun keeps.
+for entry in $entries; do
+    file="$out/$entry.d.ts"
+    {
+        printf '%s\n' "// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors" \
+            "// SPDX-License-Identifier: MIT" ""
+        cat "$file"
+    } > "$file.tmp"
+    command mv -f "$file.tmp" "$file"
+done
+
 # The stylesheet is a hand-written source.
 command cp -f ts/manyui-web.css "$out/manyui-web.css"
 

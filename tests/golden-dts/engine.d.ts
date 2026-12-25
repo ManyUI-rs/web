@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+
 /** A `manyui-intent/1` event for the host (see manyui-intent-1.schema.json). */
 export type Event = {
     type: "choice";

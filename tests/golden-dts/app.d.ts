@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+
 import type { Labels } from "./component.js";
 import type { ManyUI } from "./engine.js";
 /** Width classes, in CSS pixels (MUI-044). */

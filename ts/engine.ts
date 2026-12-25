@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
-// SPDX-License-Identifier: MIT
+/*! SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+ * SPDX-License-Identifier: MIT */
 
 // The engine of the ManyUI `web` adapter in WebAssembly: documents
 // validated by manyui-core and the document controller (MUI-033). This file

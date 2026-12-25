@@ -42,7 +42,7 @@ for tool in bun tsc rustc; do
     fi
 done
 bun_version=$(bun --version)
-tsc_version=$(tsc --version)
+tsc_version=$(tsc --version | sed "s/^Version //")
 case "$bun_version" in
     "$BUN_PIN".*) ;;
     *)

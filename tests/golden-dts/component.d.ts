@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+// SPDX-License-Identifier: MIT
+
 import type { Event, ManyUI, Refusal } from "./engine.js";
 export interface Size {
     /** The element's size, in CSS pixels. */

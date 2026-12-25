@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
-// SPDX-License-Identifier: MIT
+/*! SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+ * SPDX-License-Identifier: MIT */
 
 // A product console in a page (MUI-038 to MUI-044): the host of a
 // product's console engine, compiled to WebAssembly with manyui-app's

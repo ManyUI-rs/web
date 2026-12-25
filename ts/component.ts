@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
-// SPDX-License-Identifier: MIT
+/*! SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+ * SPDX-License-Identifier: MIT */
 
 // The ManyUI `web` component: draws a validated document in an element and
 // turns keys and pointers into `manyui-intent/1` events through the engine

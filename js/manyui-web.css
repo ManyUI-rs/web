@@ -135,6 +135,43 @@
 
 .manyui-expander[data-expanded] { cursor: pointer; }
 
+/* Compact density (`density: "compact"`), for a narrow side panel: tighter
+   rows, a smaller indent, the focused row tinted rather than outlined (it
+   stays bold, so colour is not the only cue, MUI-030), and the focus ring
+   only for the keyboard. */
+.manyui[data-density="compact"] { --manyui-indent: 0.75em; }
+
+.manyui[data-density="compact"] .manyui-list th,
+.manyui[data-density="compact"] .manyui-list td {
+  padding: 0.15rem 0.4rem;
+  font-size: inherit;
+  line-height: 1.3;
+}
+
+.manyui[data-density="compact"] .manyui-list tr { height: 1.6em; }
+
+.manyui[data-density="compact"] .manyui-focused {
+  outline: none;
+  background: color-mix(in srgb, var(--manyui-selection, #000) 15%, transparent);
+}
+
+/* Forced colours drop the tint: the outline comes back. */
+@media (forced-colors: active) {
+  .manyui[data-density="compact"] .manyui-focused { outline: 2px solid Highlight; }
+}
+
+.manyui[data-density="compact"] .manyui-list:focus-visible {
+  outline: 2px solid var(--manyui-focus-ring, Highlight);
+  outline-offset: -2px;
+}
+
+.manyui[data-density="compact"] .manyui-expander {
+  display: inline-block;
+  width: 1em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
 .manyui-muted { opacity: 0.75; }
 .manyui-warning strong { color: var(--manyui-tone-warning); }
 

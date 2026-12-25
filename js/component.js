@@ -89,7 +89,7 @@ class Component {
   /** Per collection drawn: move its drawn focus without a full redraw. */
   #refocus = new Map();
 
-  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true } = {}) {
+  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal" } = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -101,12 +101,17 @@ class Component {
     if (typeof showTitle !== "boolean") {
       throw new Error("manyui-web: showTitle is true or false");
     }
+    if (density !== "normal" && density !== "compact") {
+      throw new Error('manyui-web: density is "normal" or "compact"');
+    }
     this.#options = { onIntent, onSize, onError, activateOn, showTitle };
     // An entry that is not an origin is the host's mistake: refused here.
     this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
     this.#labels = { ...LABELS, ...labels };
     this.#root = document.createElement("div");
     this.#root.className = "manyui";
+    // A host's narrow panel may ask for tighter rows (manyui-web.css).
+    if (density === "compact") this.#root.dataset.density = "compact";
     // A key the person did not mean for this screen never activates: not
     // an input method's composition, not a held Enter, which would go on
     // to the next screen (MUI-022). This covers the choice buttons, which
@@ -511,7 +516,8 @@ class Component {
         const cell = escaped ? (escaped[index] ?? "") : given;
         if (escaped) td.classList.add("manyui-untrusted-cell");
         if (tree && column === 0) {
-          td.style.paddingInlineStart = `${Math.min(row.depth, 16) * 1.25 + 0.25}em`;
+          const depth = Math.min(row.depth, 16);
+          td.style.paddingInlineStart = `calc(${depth} * var(--manyui-indent, 1.25em) + 0.25em)`;
           const mark = document.createElement("span");
           mark.className = "manyui-expander";
           mark.setAttribute("aria-hidden", "true");

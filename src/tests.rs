@@ -409,3 +409,37 @@ fn invalid_new_widgets_are_refused_with_their_code() {
         assert_eq!(answer["error"]["code"], json!(code));
     }
 }
+
+/// A one-tree document whose cell is `cell`, as an adopter's tags panel.
+fn tags(cell: &str) -> String {
+    json!({
+        "version": "manyui-document/1", "screen_id": "tags", "title": "Tags",
+        "root": {"type": "group", "id": "g", "label": "", "children": [
+            {"type": "tree", "id": "tree",
+             "columns": [{"header": "Tag", "align": "start"}, {"header": "Notes", "align": "end"}],
+             "rows": [{"id": "t", "depth": 0, "expandable": false, "expanded": false,
+                       "cells": [cell, "3"]}]}
+        ]}
+    })
+    .to_string()
+}
+
+#[test]
+fn public_text_with_a_control_or_bidi_control_is_refused() {
+    let mut engine = Engine::new();
+    assert_eq!(engine.show(&tags("reading"))["ok"], json!(true));
+    for cell in ["a\u{202E}b", "a\u{200F}b", "bell\u{7}"] {
+        let answer = engine.show(&tags(cell));
+        assert_eq!(
+            answer,
+            json!({"ok": false, "error": {"code": "text.control", "widget": "tree"}}),
+            "{cell:?}"
+        );
+        // Nothing stays drawn: a request finds no document.
+        let answer = call(&mut engine, json!({"op": "shown"}));
+        assert_eq!(answer["ok"], json!(false), "{answer}");
+    }
+    // The same characters in untrusted lines and columns are escaped instead
+    // (the console document above holds both).
+    assert_eq!(engine.show(&console(1).to_string())["ok"], json!(true));
+}

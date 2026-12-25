@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Public text holding a control or bidirectional formatting character (such as U+202E, U+200F or U+0007) is refused, as `manyui-cli` and `manyui-tui` refuse it (MUI-043): `show` answers `{"code": "text.control", "widget": …}` (the screen ID for the title), the previous document is dropped and nothing is drawn. The browser would otherwise draw it reordered or invisible. Untrusted lines and untrusted columns stay accepted: they are escaped. A widget the engine does not know is refused the same way, so a later `manyui-core` fails closed. Reported by an adopter's probe. Assisted-by: AI.
+
 ### Added
 
 - Single-click activation of tree and table rows with `activateOn: "click"`, as for tiles (the host's choice, MUI-034; asked by an adopter's tags panel). A plain click on a row activates it once it is drawn focused; a click with Ctrl, Shift, Alt or Meta only selects; a click on a tree row's expander only selects and toggles, and never activates; the later clicks of a double click do nothing more. With the default `"double"`, nothing changes. Assisted-by: AI.

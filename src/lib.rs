@@ -12,7 +12,7 @@
 //! against the document shown. Text entries (MUI-048) are drawn read-only
 //! in this stage: no request edits one and no entry event is given.
 use manyui_core::{
-    escape_untrusted, Document, IntentError, Interaction, ItemAction, ItemIntent, ListFocus,
+    escape_untrusted, is_bidi_control, Document, FieldValue, IntentError, Interaction, ItemAction, ItemIntent, ListFocus,
     ListKey, PageStep, Select, TileFocus, TileKey, Widget,
 };
 use manyui_json::{encode_event, Event, JsonError};
@@ -133,6 +133,91 @@ fn checked(document: &Document, widget: String, action: ItemAction) -> Result<Ev
 /// columns, by column index then held row (`{"columns": {"1": [...]}}`).
 /// `None` when the document holds no untrusted text, so that the answer for
 /// any other document is unchanged.
+/// Whether public text holds a character it is never drawn with: a control
+/// or a bidirectional formatting character (MUI-043). `manyui-cli` and
+/// `manyui-tui` refuse such text; a browser would draw it reordered or
+/// invisible, so the engine refuses it too.
+fn unsafe_char(text: &str) -> bool {
+    text.chars().any(|c| c.is_control() || is_bidi_control(c))
+}
+
+fn some_unsafe(text: &Option<String>) -> bool {
+    text.as_deref().is_some_and(unsafe_char)
+}
+
+/// The cells of `widget`'s rows, but its untrusted columns, which are
+/// escaped before they are drawn (MUI-046).
+fn cells_unsafe(document: &Document, widget: &str, cells: &[String]) -> bool {
+    cells
+        .iter()
+        .enumerate()
+        .any(|(column, cell)| !document.is_untrusted_column(widget, column) && unsafe_char(cell))
+}
+
+/// The ID of a widget whose public text holds an unsafe character, or the
+/// screen ID when it is the title. Untrusted lines and columns are escaped,
+/// so they may hold any character. A widget this engine does not know is
+/// refused, so that a later `manyui-core` fails closed.
+fn unsafe_text(document: &Document) -> Option<String> {
+    if unsafe_char(document.title()) {
+        return Some(document.screen_id().to_owned());
+    }
+    let body = document.entries().into_iter().map(|entry| entry.widget);
+    for widget in body.chain(document.footer()) {
+        let found = match widget {
+            Widget::Group { label, .. }
+            | Widget::Field { label, value: FieldValue::Unknown | FieldValue::NotProvided, .. }
+            | Widget::Check { label, .. }
+            | Widget::Step { label, .. }
+            | Widget::Elapsed { label, .. }
+            | Widget::Link { label, .. }
+            | Widget::Pager { label, .. }
+            | Widget::Untrusted { label, .. }
+            | Widget::SecretEntry { label, .. } => unsafe_char(label),
+            Widget::Text { text, .. } | Widget::Muted { text, .. } | Widget::Warning { text, .. } => {
+                unsafe_char(text)
+            }
+            Widget::Field { label, value: FieldValue::Known(value), .. } => {
+                unsafe_char(label) || unsafe_char(value)
+            }
+            Widget::Choice(choice) => unsafe_char(&choice.label),
+            Widget::Slot { .. } => false,
+            Widget::Progress { label, unit, .. } => unsafe_char(label) || some_unsafe(unit),
+            Widget::Tree { id, columns, rows, ancestors, .. } => {
+                columns.iter().any(|column| unsafe_char(&column.header))
+                    || ancestors.iter().any(|label| unsafe_char(label))
+                    || rows.iter().any(|row| cells_unsafe(document, id, &row.cells))
+            }
+            Widget::Table { id, columns, rows, .. } => {
+                columns.iter().any(|column| unsafe_char(&column.header))
+                    || rows.iter().any(|row| cells_unsafe(document, id, &row.cells))
+            }
+            Widget::Tiles { tiles, fallback, .. } => {
+                unsafe_char(fallback)
+                    || tiles
+                        .iter()
+                        .any(|tile| some_unsafe(&tile.label) || some_unsafe(&tile.detail))
+            }
+            Widget::Status { label, value, .. } => unsafe_char(label) || unsafe_char(value),
+            Widget::Filter { label, options, .. } => {
+                unsafe_char(label) || options.iter().any(|option| unsafe_char(&option.label))
+            }
+            Widget::Drawing { name, text, .. } => unsafe_char(name) || unsafe_char(text),
+            Widget::Instrument { name, text, display, .. } => {
+                unsafe_char(name) || unsafe_char(text) || some_unsafe(display)
+            }
+            Widget::TextEntry { label, value, error, .. } => {
+                unsafe_char(label) || unsafe_char(value) || some_unsafe(error)
+            }
+            _ => true,
+        };
+        if found {
+            return Some(widget.id().to_owned());
+        }
+    }
+    None
+}
+
 fn untrusted_json(document: &Document) -> Option<Value> {
     let mut widgets = serde_json::Map::new();
     for entry in document.entries() {
@@ -195,6 +280,12 @@ impl Engine {
                 return json!({ "ok": false, "error": error_json(&error) });
             }
         };
+        // Public text a browser would draw reordered or invisible: refused,
+        // and nothing stays drawn (MUI-043).
+        if let Some(widget) = unsafe_text(&document) {
+            self.clear();
+            return json!({ "ok": false, "error": { "code": "text.control", "widget": widget } });
+        }
         match &self.document {
             // A new revision of the same screen: focus follows (MUI-027).
             Some(previous) if previous.screen_id() == document.screen_id() => {

@@ -328,6 +328,10 @@ class MountedComponent implements Component {
   /** The revision of the document drawn: edits are made on it. */
   #drawnRevision: number | undefined;
   #lastSize = "";
+  /** What the drawing depends on in the last size: width, ratio, tiles. */
+  #lastLayout = "";
+  /** A size change waiting for the next frame. */
+  #resizeFrame = 0;
   #mounted = true;
   /** Per collection drawn: move its drawn focus without a full redraw. */
   #refocus = new Map<string, (item: string | null) => void>();
@@ -385,7 +389,17 @@ class MountedComponent implements Component {
     this.#area = area;
     this.#probe.append(area);
     element.append(this.#root, this.#probe);
-    this.#observer = new ResizeObserver(() => this.#resized());
+    // The observer only schedules: measuring, telling the host and
+    // redrawing happen in the next frame, never within the observation,
+    // since a redraw may change the size observed (WebKit reports that as
+    // a loop with undelivered notifications).
+    this.#observer = new ResizeObserver(() => {
+      cancelAnimationFrame(this.#resizeFrame);
+      this.#resizeFrame = requestAnimationFrame(() => {
+        this.#resizeFrame = 0;
+        this.#resized();
+      });
+    });
     this.#observer.observe(element);
     this.#observer.observe(area);
     this.#resized();
@@ -437,6 +451,7 @@ class MountedComponent implements Component {
     }
     this.#mounted = false;
     cancelAnimationFrame(this.#frame);
+    cancelAnimationFrame(this.#resizeFrame);
     this.#observer.disconnect();
     this.#root.remove();
     this.#probe.remove();
@@ -461,13 +476,21 @@ class MountedComponent implements Component {
       tiles: this.tilesSize(),
     };
     const key = JSON.stringify(size);
-    if (key !== this.#lastSize) {
-      this.#lastSize = key;
-      this.#options.onSize?.(size);
-      // Until the host answers, the current document is drawn scaled.
-      if (this.#document) {
-        this.#draw();
-      }
+    if (key === this.#lastSize) {
+      return;
+    }
+    this.#lastSize = key;
+    this.#options.onSize?.(size);
+    // Until the host answers, the current document is drawn scaled. A
+    // height that changed with the drawing itself changes nothing drawn:
+    // no redraw then.
+    const layout = JSON.stringify([size.width, size.devicePixelRatio, size.tiles]);
+    if (layout === this.#lastLayout) {
+      return;
+    }
+    this.#lastLayout = layout;
+    if (this.#document) {
+      this.#draw();
     }
   }
 

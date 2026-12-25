@@ -249,7 +249,8 @@ class Component {
   /**
    * Enter on a list or tiles: it acts on the focused item, waiting for it
    * to be drawn when a key moved it and the drawing is not painted yet
-   * (MUI-029). A new document, or another move, drops it.
+   * (MUI-029). A new document, or another move, drops it. With nothing
+   * focused there is nothing to wait for: the engine answers at once.
    */
   #activateKey(widget) {
     const item = this.#focus[widget];

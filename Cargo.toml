@@ -14,8 +14,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # Pinned by revision (MUI-036); MIT. The `unicode-text` branch of
 # manyui-rs (MUI-057, stage 1), until it is merged.
-manyui-core = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "00f0f476bbfc1005420dfadee946b80fa92a8b90" }
-manyui-json = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "00f0f476bbfc1005420dfadee946b80fa92a8b90" }
+manyui-core = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "1e75f884d8f5273303273149565cecc734953528" }
+manyui-json = { git = "https://github.com/ManyUI-rs/manyui-rs.git", rev = "1e75f884d8f5273303273149565cecc734953528" }
 # MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

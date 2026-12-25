@@ -16,6 +16,11 @@
   --manyui-tone-category-11: #d4a6c8;
   --manyui-tone-neutral: #79706e;
   --manyui-tone-warning: #e15759;
+  /* Status tones (MUI-046), as marks at least 3:1 on white; their word
+     says caution and critical without colour. */
+  --manyui-tone-positive: #2e7d32;
+  --manyui-tone-caution: #a15c00;
+  --manyui-tone-critical: var(--manyui-tone-warning);
   font: inherit;
   color: inherit;
 }
@@ -123,6 +128,116 @@
 
 .manyui-muted { opacity: 0.75; }
 .manyui-warning strong { color: var(--manyui-tone-warning); }
+
+/* Console widgets (MUI-046). Every target is at least 44 CSS px. */
+.manyui-link,
+.manyui-option,
+.manyui-page {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.manyui-link {
+  color: var(--manyui-link, LinkText);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.manyui-link:focus-visible,
+.manyui-option:focus-visible,
+.manyui-page:focus-visible {
+  outline: 3px solid var(--manyui-focus-ring, Highlight);
+}
+
+.manyui-link-target { overflow-wrap: anywhere; }
+
+.manyui-status {
+  --manyui-status-tone: var(--manyui-tone-neutral);
+  padding-inline-start: 0.5em;
+  border-inline-start: 0.5em solid var(--manyui-status-tone);
+}
+
+.manyui-status-positive { --manyui-status-tone: var(--manyui-tone-positive); }
+.manyui-status-caution { --manyui-status-tone: var(--manyui-tone-caution); }
+/* Drawn like a warning. */
+.manyui-status-critical {
+  --manyui-status-tone: var(--manyui-tone-critical);
+  font-weight: bold;
+}
+
+.manyui-filter,
+.manyui-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 1em;
+}
+
+.manyui-option[aria-pressed="true"] { font-weight: bold; }
+
+/* Untrusted text (MUI-043): apart, labelled and dashed, never styled as
+   the product's own text. */
+.manyui-untrusted {
+  margin: 0.5em 0;
+  padding: 0.25em 0.75em;
+  border: 2px dashed var(--manyui-untrusted-border, currentColor);
+  background: var(--manyui-untrusted-background, rgb(0 0 0 / 0.04));
+}
+
+.manyui-untrusted-label { margin: 0 0 0.25em; font-size: inherit; }
+
+.manyui-untrusted-line {
+  margin: 0;
+  font-family: monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.manyui-untrusted-header { font-style: italic; }
+
+.manyui-untrusted-cell {
+  font-family: monospace;
+  font-style: italic;
+  background: var(--manyui-untrusted-background, rgb(0 0 0 / 0.04));
+}
+
+/* A secret entry and a text entry (MUI-047, MUI-048). */
+.manyui-secret { font-family: monospace; overflow-wrap: anywhere; }
+
+.manyui-entry { margin: 0.5em 0; }
+.manyui-entry-label { display: block; }
+
+.manyui-entry-field {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  min-width: min(12em, 100%);
+  box-sizing: border-box;
+  padding: 0 0.5em;
+  border: 1px solid currentColor;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.manyui-disabled .manyui-entry-field { border-style: dashed; opacity: 0.75; }
+
+/* A bar at the caret, in the text colour; it does not blink. */
+.manyui-caret {
+  display: inline-block;
+  flex: none;
+  width: 2px;
+  height: 1.2em;
+  margin-inline: -1px;
+  background: currentColor;
+}
+
+.manyui-entry-error { margin: 0.25em 0 0; }
 
 .manyui-hidden {
   position: absolute;

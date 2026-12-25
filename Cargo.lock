@@ -11,15 +11,16 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "manyui-core"
 version = "0.1.0"
-source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=1f9c190e1f1dcf00140802705b7ad4686c3bf120#1f9c190e1f1dcf00140802705b7ad4686c3bf120"
+source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=c61a68e614693ced788d4805b6a52f39843f826e#c61a68e614693ced788d4805b6a52f39843f826e"
 dependencies = [
+ "unicode-segmentation",
  "zeroize",
 ]
 
 [[package]]
 name = "manyui-json"
 version = "0.1.0"
-source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=1f9c190e1f1dcf00140802705b7ad4686c3bf120#1f9c190e1f1dcf00140802705b7ad4686c3bf120"
+source = "git+https://github.com/ManyUI-rs/manyui-rs.git?rev=c61a68e614693ced788d4805b6a52f39843f826e#c61a68e614693ced788d4805b6a52f39843f826e"
 dependencies = [
  "manyui-core",
  "serde",
@@ -119,6 +120,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "zeroize"

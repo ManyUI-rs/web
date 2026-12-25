@@ -11,7 +11,11 @@ export type Event =
         | { type: "select" | "activate" | "toggle" | "parent"; item: string }
         | { type: "sort"; column: number; direction: "ascending" | "descending" }
         | { type: "need"; first: number; count: number }
-        | { type: "back" };
+        | { type: "back" }
+        // A link to a route, a filter and a pager (MUI-046).
+        | { type: "follow" }
+        | { type: "filter"; option: string }
+        | { type: "page"; step: "previous" | "next" };
     };
 
 /** Why a document or request was refused: a stable code and IDs, no text. */
@@ -19,6 +23,8 @@ export interface Refusal {
   code: string;
   widget?: string;
   item?: string;
+  /** The instrument trait concerned (MUI-056). */
+  trait?: string;
   line?: number;
   column?: number;
 }
@@ -26,8 +32,15 @@ export interface Refusal {
 /** The focused row or selected tile of each tree, table and tiles widget. */
 export type Focus = Record<string, string | null>;
 
+/**
+ * Untrusted text escaped with manyui-core's `escape_untrusted` (MUI-046), by
+ * widget ID: an untrusted widget's lines, or a tree's or table's untrusted
+ * columns, by column index then held row. Draw it as text, as it is.
+ */
+export type Untrusted = Record<string, { lines: string[] } | { columns: Record<string, string[]> }>;
+
 export type Answer =
-  | { ok: true; focus: Focus; event?: Event | null }
+  | { ok: true; focus: Focus; event?: Event | null; untrusted?: Untrusted }
   | { ok: false; error: Refusal };
 
 export type ListKeyName =
@@ -39,6 +52,9 @@ export type Request =
   | { op: "key"; widget: string; key: ListKeyName | TileKeyName; page?: number }
   | { op: "point"; widget: string; item: string }
   | { op: "choose"; choice: string }
+  | { op: "follow"; widget: string }
+  | { op: "filter"; widget: string; option: string }
+  | { op: "page"; widget: string; step: "previous" | "next" }
   | { op: "shown" }
   | { op: "clear" };
 

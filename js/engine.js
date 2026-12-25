@@ -67,8 +67,9 @@ export class Engine {
 
   /**
    * Show a `manyui-document/1` document (a string, or an object to
-   * serialize). Answers `{ok: true, focus}` or `{ok: false, error}`; on an
-   * error nothing is shown any more.
+   * serialize). Answers `{ok: true, focus}`, with `untrusted`, the escaped
+   * untrusted text, when the document holds some, or `{ok: false, error}`;
+   * on an error nothing is shown any more.
    */
   show(document) {
     const text = typeof document === "string" ? document : JSON.stringify(document);
@@ -76,7 +77,8 @@ export class Engine {
   }
 
   /**
-   * A key, a pointer, a choice, `shown` after each draw, or `clear`.
+   * A key, a pointer, a choice, a link followed, a filter's option, a
+   * pager's move, `shown` after each draw, or `clear`.
    * Answers `{ok: true, event, focus}`, where `event` is `manyui-intent/1`
    * or null, or `{ok: false, error}`.
    */

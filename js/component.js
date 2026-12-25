@@ -3,9 +3,19 @@
 // (MUI-033, MUI-034). It executes nothing, opens no connection and keeps
 // nothing (MUI-032). Styles are in `manyui-web.css`; tones come from the
 // CSS custom properties `--manyui-tone-*` (MUI-030).
+//
+// Console widgets (MUI-046), secret and text entries (MUI-047, MUI-048),
+// drawing areas (MUI-055) and instruments (MUI-056) are drawn with the
+// text manyui-core gives the other renderers (`status_text`, `link_text`,
+// `filter_text`, `pager_text`, `secret_entry_text`, `text_entry_text`,
+// `drawing_text`, `instrument_text`). Untrusted text is drawn only as the
+// engine escaped it, with manyui-core's `escape_untrusted`, and always as
+// text, never as markup.
 
 const SVG = "http://www.w3.org/2000/svg";
 const GRID = 10000;
+/** As manyui-core's `SECRET_MASK_DRAWN`. */
+const SECRET_MASK_DRAWN = 65536;
 
 /** Default English labels; the host may replace any of them. */
 export const LABELS = {
@@ -15,6 +25,21 @@ export const LABELS = {
   check: { passed: "Passed", failed: "Failed", skipped: "Skipped", pending: "Pending" },
   step: { started: "[ ]", done: "[x]", failed: "[!]" },
   equivalent: "Listed in",
+  // As manyui-core's `Labels::english()` (MUI-046 to MUI-049).
+  separator: ": ",
+  caution: "caution",
+  critical: "critical",
+  untrusted: "unverified",
+  unavailable: "unavailable",
+  maskedField: "masked field",
+  firstOfTwo: "1 of 2",
+  confirmation: "confirmation",
+  empty: "empty",
+  character: "character",
+  characters: "characters",
+  // The names of a pager's moves, drawn as `<` and `>`.
+  previousPage: "Previous page",
+  nextPage: "Next page",
 };
 
 let uid = 0;
@@ -24,7 +49,9 @@ let uid = 0;
  * `onIntent(event)` receives every `manyui-intent/1` event; `onSize(size)`
  * the size of the element and of a tiles area, in CSS pixels, with the
  * device pixel ratio, when mounted and on every resize; `onError(refusal)`
- * why a document was refused (a code and IDs, no text).
+ * why a document was refused (a code and IDs, no text). `externalOrigins`
+ * are the origins, such as "https://docs.example", whose external links
+ * open (MUI-040, MUI-046); any other external link is shown as text only.
  */
 export function mount(element, options) {
   return new Component(element, options);
@@ -42,6 +69,10 @@ class Component {
   /** The document drawn, parsed, and the focus drawn with it. */
   #document = null;
   #focus = {};
+  /** Untrusted text of the document drawn, as the engine escaped it. */
+  #untrusted = {};
+  /** Origins whose external links open. */
+  #origins;
   #frame = 0;
   /** An activation waiting for its target to be drawn (MUI-029). */
   #pending = null;
@@ -50,7 +81,7 @@ class Component {
   /** Per collection drawn: move its drawn focus without a full redraw. */
   #refocus = new Map();
 
-  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double" } = {}) {
+  constructor(element, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [] } = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -60,6 +91,8 @@ class Component {
       throw new Error('manyui-web: activateOn is "double" or "click"');
     }
     this.#options = { onIntent, onSize, onError, activateOn };
+    // An entry that is not an origin is the host's mistake: refused here.
+    this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
     this.#labels = { ...LABELS, ...labels };
     this.#root = document.createElement("div");
     this.#root.className = "manyui";
@@ -112,6 +145,7 @@ class Component {
     if (!answer.ok) {
       this.#document = null;
       this.#focus = {};
+      this.#untrusted = {};
       this.#pending = null;
       this.#root.replaceChildren();
       this.#options.onError?.(answer.error);
@@ -119,6 +153,7 @@ class Component {
     }
     this.#document = JSON.parse(text);
     this.#focus = answer.focus;
+    this.#untrusted = answer.untrusted ?? {};
     this.#pending = null;
     this.#draw();
     return true;
@@ -136,6 +171,7 @@ class Component {
     this.#probe.remove();
     this.#engine.drop();
     this.#document = null;
+    this.#untrusted = {};
   }
 
   #resized() {
@@ -199,10 +235,12 @@ class Component {
 
   #draw() {
     const doc = this.#document;
-    // Keep keyboard focus on the same widget across redraws.
+    // Keep keyboard focus on the same widget, and the same part of it (a
+    // filter's option, a pager's move), across redraws.
     const active = this.#root.contains(document.activeElement)
       ? document.activeElement.dataset.widget
       : null;
+    const part = active ? document.activeElement.dataset.part : undefined;
     const body = document.createElement("div");
     body.className = "manyui-body";
     body.append(this.#widget(doc.root));
@@ -216,7 +254,11 @@ class Component {
     title.textContent = doc.title;
     this.#root.replaceChildren(title, body, footer);
     if (active) {
-      this.#root.querySelector(`[data-widget="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
+      const same = part === undefined ? "" : `[data-part="${CSS.escape(part)}"]`;
+      (
+        this.#root.querySelector(`[data-widget="${CSS.escape(active)}"]${same}`) ??
+        this.#root.querySelector(`[data-widget="${CSS.escape(active)}"]`)
+      )?.focus({ preventScroll: true });
     }
     for (const row of this.#root.querySelectorAll(".manyui-focused")) {
       row.scrollIntoView({ block: "nearest" });
@@ -318,6 +360,52 @@ class Component {
         return this.#list(widget);
       case "tiles":
         return this.#tiles(widget);
+      case "link":
+        return this.#link(widget);
+      case "status":
+        // The tone's word, for caution and critical, keeps it apart without
+        // colour; the colour is a token the host sets (MUI-046).
+        return el("p", `manyui-status manyui-status-${widget.tone}`,
+          statusText(labels, widget.label, widget.value, widget.tone));
+      case "filter":
+        return this.#filter(widget);
+      case "pager":
+        return this.#pager(widget);
+      case "untrusted": {
+        // Apart and labelled, each line as the engine escaped it (MUI-043).
+        const section = el("section", "manyui-untrusted");
+        const heading = el("h3", "manyui-untrusted-label",
+          `${widget.label} (${labels.untrusted})${labels.separator.trimEnd()}`);
+        heading.id = `${this.#id}-${widget.id}-label`;
+        section.setAttribute("aria-labelledby", heading.id);
+        section.append(heading);
+        for (const line of this.#untrusted[widget.id]?.lines ?? []) {
+          section.append(el("p", "manyui-untrusted-line", line));
+        }
+        return section;
+      }
+      case "secret_entry": {
+        // Only the count, as the mask; speech says the field and the count,
+        // never the mask (MUI-047). Nothing is live: a redraw while typing
+        // announces nothing.
+        const p = el("p", "manyui-secret");
+        const mask = el("span", null, secretEntryText(labels, widget));
+        mask.setAttribute("aria-hidden", "true");
+        p.append(mask, el("span", "manyui-hidden", secretEntrySpoken(labels, widget)));
+        return p;
+      }
+      case "text_entry":
+        return this.#textEntry(widget);
+      case "drawing":
+        // The host's text equivalent, never the strokes (MUI-055).
+        return el("p", "manyui-drawing", `${widget.name}${labels.separator}${widget.text}`);
+      case "instrument": {
+        // Its text equivalent, as the TUI draws it (MUI-056); drawing the
+        // instrument itself is a later stage.
+        const p = el("p", "manyui-instrument", `${widget.name}${labels.separator}${widget.text}`);
+        p.dataset.kind = widget.kind;
+        return p;
+      }
       default:
         // The engine refused anything else already.
         throw new Error("manyui-web: unexpected widget");
@@ -327,6 +415,9 @@ class Component {
   #list(widget) {
     const tree = widget.type === "tree";
     const focused = this.#focus[widget.id];
+    // Untrusted columns: headers marked, cells as the engine escaped them
+    // (MUI-046), by column index then row.
+    const untrusted = this.#untrusted[widget.id]?.columns ?? {};
     const box = document.createElement("div");
     box.className = `manyui-list manyui-${widget.type}`;
     box.tabIndex = 0;
@@ -348,6 +439,10 @@ class Component {
       const th = document.createElement("th");
       th.textContent = column.header;
       th.className = `manyui-${column.align}`;
+      if (untrusted[index]) {
+        th.textContent = `${column.header} (${this.#labels.untrusted})`;
+        th.classList.add("manyui-untrusted-header");
+      }
       if (widget.sort?.column === index) {
         th.setAttribute("aria-sort", widget.sort.direction);
       }
@@ -371,9 +466,12 @@ class Component {
         tr.classList.add("manyui-focused");
         table.setAttribute("aria-activedescendant", tr.id);
       }
-      row.cells.forEach((cell, column) => {
+      row.cells.forEach((given, column) => {
         const td = tr.insertCell();
         td.className = `manyui-${widget.columns[column].align}`;
+        const escaped = untrusted[column];
+        const cell = escaped ? (escaped[index] ?? "") : given;
+        if (escaped) td.classList.add("manyui-untrusted-cell");
         if (tree && column === 0) {
           td.style.paddingInlineStart = `${Math.min(row.depth, 16) * 1.25 + 0.25}em`;
           const mark = document.createElement("span");
@@ -428,6 +526,172 @@ class Component {
       const page = row ? Math.max(1, Math.floor(box.clientHeight / row.offsetHeight) - 1) : 1;
       this.#call({ op: "key", widget: widget.id, key, page });
     });
+    return box;
+  }
+
+  /**
+   * A link (MUI-046). A route is followed by the host, on the `follow`
+   * intent; an external URL opens in a new tab only if its origin is one
+   * the host allowed, and is otherwise shown as text. Either way its
+   * target is shown, as `link_text` does.
+   */
+  #link(widget) {
+    const p = document.createElement("p");
+    p.className = "manyui-link-line";
+    const route = widget.target.route;
+    const to = route ?? widget.target.external;
+    let link;
+    if (route !== undefined) {
+      link = document.createElement("a");
+      link.className = "manyui-link";
+      link.setAttribute("role", "link");
+      link.tabIndex = 0;
+      link.dataset.widget = widget.id;
+      const follow = () => this.#call({ op: "follow", widget: widget.id });
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        follow();
+      });
+      link.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.altKey || event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        follow();
+      });
+    } else if (this.#opens(to)) {
+      link = document.createElement("a");
+      link.className = "manyui-link";
+      link.href = to;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.referrerPolicy = "no-referrer";
+      link.dataset.widget = widget.id;
+    } else {
+      link = document.createElement("span");
+      link.className = "manyui-link-text";
+    }
+    link.textContent = widget.label;
+    const target = document.createElement("span");
+    target.className = "manyui-link-target";
+    target.textContent = ` <${to}>`;
+    p.append(link, target);
+    return p;
+  }
+
+  /** Whether an external URL's origin is one the host allowed. */
+  #opens(url) {
+    try {
+      return this.#origins.has(new URL(url).origin);
+    } catch {
+      return false;
+    }
+  }
+
+  /** A filter (MUI-046): one button per option; the chosen one marked `[x]`. */
+  #filter(widget) {
+    const labels = this.#labels;
+    const group = document.createElement("div");
+    group.className = "manyui-filter";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-controls", `${this.#id}-${widget.applies_to}`);
+    const name = document.createElement("span");
+    name.className = "manyui-filter-label";
+    name.id = `${this.#id}-${widget.id}-label`;
+    name.textContent = `${widget.label}${labels.separator}`;
+    group.setAttribute("aria-labelledby", name.id);
+    group.append(name);
+    for (const option of widget.options) {
+      const chosen = option.id === widget.selected;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "manyui-option";
+      button.dataset.widget = widget.id;
+      button.dataset.part = option.id;
+      button.setAttribute("aria-pressed", String(chosen));
+      const mark = document.createElement("span");
+      mark.setAttribute("aria-hidden", "true");
+      mark.textContent = chosen ? "[x] " : "[ ] ";
+      button.append(mark, option.label);
+      button.addEventListener("click", () => this.#call({ op: "filter", widget: widget.id, option: option.id }));
+      group.append(button);
+    }
+    return group;
+  }
+
+  /** A pager (MUI-046): `<` and `>` only for the moves that exist. */
+  #pager(widget) {
+    const labels = this.#labels;
+    const group = document.createElement("div");
+    group.className = "manyui-pager";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-controls", `${this.#id}-${widget.applies_to}`);
+    const name = document.createElement("span");
+    name.className = "manyui-pager-label";
+    name.id = `${this.#id}-${widget.id}-label`;
+    name.textContent = widget.label;
+    group.setAttribute("aria-labelledby", name.id);
+    const move = (step, text, label) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "manyui-page";
+      button.dataset.widget = widget.id;
+      button.dataset.part = step;
+      button.textContent = text;
+      button.setAttribute("aria-label", label);
+      button.addEventListener("click", () => this.#call({ op: "page", widget: widget.id, step }));
+      return button;
+    };
+    if (widget.previous) group.append(move("previous", "<", labels.previousPage), " ");
+    group.append(name);
+    if (widget.next) group.append(" ", move("next", ">", labels.nextPage));
+    return group;
+  }
+
+  /**
+   * A text entry (MUI-048), read-only in this stage: the label, the host's
+   * value with its caret, and the host's error as a warning. Nothing typed
+   * reaches the host yet.
+   */
+  #textEntry(widget) {
+    const labels = this.#labels;
+    const box = document.createElement("div");
+    box.className = widget.enabled ? "manyui-entry" : "manyui-entry manyui-disabled";
+    const label = document.createElement("span");
+    label.className = "manyui-entry-label";
+    label.id = `${this.#id}-${widget.id}-label`;
+    // `{label}{separator}{value}` as text renderers draw it, with the value
+    // in the field (MUI-049: a heading drops its trailing whitespace).
+    label.textContent = `${widget.label}${labels.separator.trimEnd()}`;
+    if (!widget.enabled) {
+      const off = document.createElement("span");
+      off.className = "manyui-entry-unavailable";
+      off.textContent = ` [${labels.unavailable}]`;
+      label.append(off);
+    }
+    const field = document.createElement("div");
+    field.className = "manyui-entry-field";
+    field.dataset.widget = widget.id;
+    field.setAttribute("role", "textbox");
+    field.setAttribute("aria-readonly", "true");
+    field.setAttribute("aria-labelledby", label.id);
+    if (!widget.enabled) field.setAttribute("aria-disabled", "true");
+    // The caret counts scalar values, as the string's iterator does.
+    const chars = Array.from(widget.value);
+    const caret = document.createElement("span");
+    caret.className = "manyui-caret";
+    caret.setAttribute("aria-hidden", "true");
+    field.append(chars.slice(0, widget.caret).join(""), caret, chars.slice(widget.caret).join(""));
+    box.append(label, field);
+    if (widget.error !== undefined) {
+      const error = document.createElement("p");
+      error.className = "manyui-warning manyui-entry-error";
+      error.id = `${this.#id}-${widget.id}-error`;
+      const prefix = document.createElement("strong");
+      prefix.textContent = labels.warning;
+      error.append(prefix, ` ${widget.error}`);
+      field.setAttribute("aria-describedby", error.id);
+      field.setAttribute("aria-invalid", "true");
+      box.append(error);
+    }
     return box;
   }
 
@@ -588,6 +852,35 @@ class Component {
     });
     return box;
   }
+}
+
+/** manyui-core's `status_text`. */
+function statusText(labels, label, value, tone) {
+  const mark = tone === "caution" ? labels.caution : tone === "critical" ? labels.critical : null;
+  const text = `${label}${labels.separator}${value}`;
+  return mark ? `${text} (${mark})` : text;
+}
+
+/** manyui-core's `secret_entry_text_with`: the label, then one `*` a character. */
+function secretEntryText(labels, { label, repeat, length, cursor }) {
+  let text = "";
+  if (label) {
+    text = `${label}${repeat === "first" ? " (1/2)" : repeat === "second" ? " (2/2)" : ""}${labels.separator}`;
+  }
+  text += "*".repeat(Math.min(length, SECRET_MASK_DRAWN));
+  if (length > SECRET_MASK_DRAWN) text += "+";
+  if (cursor) text += "_";
+  return text;
+}
+
+/** manyui-core's `secret_entry_spoken`: never the mask. */
+function secretEntrySpoken(labels, { label, repeat, length }) {
+  const parts = label ? [label] : [];
+  if (repeat === "first") parts.push(labels.firstOfTwo);
+  if (repeat === "second") parts.push(labels.confirmation);
+  parts.push(labels.maskedField);
+  parts.push(length === 0 ? labels.empty : length === 1 ? `1 ${labels.character}` : `${length} ${labels.characters}`);
+  return parts.join(", ");
 }
 
 /** The CSS colour of a tone (MUI-030). */

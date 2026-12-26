@@ -117,7 +117,7 @@ export function instrumentTraits(
 }
 
 /** A listener of the model, as AFM modules give them. */
-type Handler = (...args: unknown[]) => void;
+export type Handler = (...args: unknown[]) => void;
 
 /** The same JSON value: numbers, strings, booleans, null, arrays, objects. */
 function same(a: unknown, b: unknown): boolean {

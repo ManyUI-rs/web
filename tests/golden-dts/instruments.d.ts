@@ -49,7 +49,7 @@ export declare function readContract(json: unknown, version: string): ContractRe
  */
 export declare function instrumentTraits(widget: InstrumentWidget, contract: ContractWidget, colours: RangeColours): Record<string, unknown>;
 /** A listener of the model, as AFM modules give them. */
-type Handler = (...args: unknown[]) => void;
+export type Handler = (...args: unknown[]) => void;
 /**
  * An instrument's AFM model (the anywidget front-end module interface):
  * the traits, read only. `set`, `save_changes` and `send` do nothing in

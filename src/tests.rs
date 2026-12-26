@@ -1034,3 +1034,16 @@ fn the_instrument_contract_version_is_core_s() {
     assert_eq!(INSTRUMENT_CONTRACT_VERSION, manyui_core::INSTRUMENT_CONTRACT_VERSION);
     assert_eq!(INSTRUMENT_CONTRACT_VERSION, "0.1.0.dev0");
 }
+
+#[test]
+fn the_pinned_bundle_has_core_s_contract_version() {
+    // scripts/build-instruments.sh builds the bundle the component loads,
+    // and refuses a contract.json of another version: a bump of
+    // manyui-core's contract fails here until the bundle's pin follows.
+    let script = include_str!("../scripts/build-instruments.sh");
+    let pinned = format!("CONTRACT_VERSION={INSTRUMENT_CONTRACT_VERSION}");
+    assert!(
+        script.lines().any(|line| line == pinned),
+        "scripts/build-instruments.sh does not pin {pinned}"
+    );
+}

@@ -21,6 +21,13 @@
   --manyui-tone-positive: #2e7d32;
   --manyui-tone-caution: #a15c00;
   --manyui-tone-critical: var(--manyui-tone-warning);
+  /* Instruments (MUI-056): the accent, and the colours of ranges by role.
+     A range is never told by colour alone: the host's text equivalent
+     names it. */
+  --manyui-tone-accent: #4e79a7;
+  --manyui-range-normal: var(--manyui-tone-accent);
+  --manyui-range-warning: var(--manyui-tone-caution);
+  --manyui-range-alarm: var(--manyui-tone-critical);
   font: inherit;
   color: inherit;
 }
@@ -291,6 +298,37 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* Instruments drawn by the host's anywidget-instruments bundle (MUI-056).
+   The scheme reaches them through the library's --awi-* custom
+   properties, which the library declares on .awi-root itself: they are set
+   there, inside the component's container, so that they win over the
+   library's palette (but not over its explicit "theme" trait, which a
+   document never carries). The drawing is display only; its text
+   equivalent, hidden visually, is what assistive technology reads. */
+.manyui-instrument-drawn {
+  position: relative;
+  margin: 0.5em 0;
+}
+
+.manyui-instrument-view {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: top;
+}
+
+.manyui .manyui-instrument-view .awi-root {
+  --awi-fg: currentColor;
+  --awi-accent: var(--manyui-tone-accent);
+  --awi-ok: var(--manyui-tone-positive);
+  --awi-warn: var(--manyui-tone-caution);
+  --awi-danger: var(--manyui-tone-critical);
+  --awi-alarm-lo: var(--manyui-tone-caution);
+  --awi-alarm-hi: var(--manyui-tone-caution);
+  --awi-alarm-lolo: var(--manyui-tone-critical);
+  --awi-alarm-hihi: var(--manyui-tone-critical);
 }
 
 /* A console (ts/app.ts): the same view on a phone and a computer, by

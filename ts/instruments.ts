@@ -1,0 +1,550 @@
+/*! SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+ * SPDX-License-Identifier: MIT */
+
+// The host of anywidget-instruments' own front end, for the component
+// (MUI-056, the web host for AFM modules). The component draws each
+// instrument with the module the host pins and serves on its own origin,
+// and its text equivalent otherwise, or on any failure.
+//
+// - The contract is fetched first, and checked before any of the host's
+//   code runs: `format` 1, the `version` that manyui-core pins, the kinds
+//   among its widgets that are not abstract.
+// - The stylesheet is a `<link rel="stylesheet">` to the host's URL, never
+//   injected text, so that `style-src 'self'` holds.
+// - The module is `import()`ed from the host's URL. A document never names
+//   a module, a stylesheet or a colour.
+// - Each instrument gets its own AFM model over the traits manyui-core
+//   validated: `get`, `on` and `off` work; `set`, `save_changes` and `send`
+//   do nothing and never throw (display only, stage 1); `widget_manager` is
+//   undefined; `_heartbeat` is 0 and `_session` empty, so that the library's
+//   stale-data detection stays off. The model holds the traits and its
+//   listeners only: nothing of the component, the engine or the host's
+//   requests.
+// - A new revision changes the model's traits and fires their change
+//   events; the drawing is kept. An instrument that leaves the document,
+//   and every one on unmount, has the cleanup that `render` (and
+//   `initialize`) returned called, and its container removed.
+
+import type { Refusal } from "./engine.js";
+
+/** A range's role, never a colour (MUI-056). */
+export type RangeRole = "normal" | "warning" | "alarm";
+
+/** The CSS colour each role is drawn in, from the component's scheme. */
+export type RangeColours = Record<RangeRole, string>;
+
+/** The `instrument` widget of `manyui-document/1`, as the engine validated it. */
+export interface InstrumentWidget {
+  type: "instrument";
+  id: string;
+  kind: string;
+  name: string;
+  text: string;
+  display?: string;
+  ranges?: { from: number; to: number; role: RangeRole }[];
+  traits?: Record<string, unknown>;
+}
+
+/** A concrete widget of the contract: its kind and its traits' defaults. */
+export interface ContractWidget {
+  kind: string;
+  defaults: Record<string, unknown>;
+}
+
+/** The contract read, or why it is refused. */
+export type ContractRead =
+  | { ok: true; kinds: Map<string, ContractWidget> }
+  | { ok: false; code: "instruments.contract" | "instruments.version" };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Read a `contract.json`: `format` must be 1 and `version` equal to
+ * `version`, the one manyui-core pins; the kinds are those of its widgets
+ * that are not abstract, with their traits' defaults.
+ */
+export function readContract(json: unknown, version: string): ContractRead {
+  const widgets = isRecord(json) ? json.widgets : undefined;
+  if (!isRecord(json) || json.format !== 1 || !isRecord(widgets)) {
+    return { ok: false, code: "instruments.contract" };
+  }
+  if (json.version !== version) {
+    return { ok: false, code: "instruments.version" };
+  }
+  const kinds = new Map<string, ContractWidget>();
+  for (const widget of Object.values(widgets)) {
+    if (!isRecord(widget) || widget.abstract !== false) continue;
+    const { kind, traits } = widget;
+    if (typeof kind !== "string" || !kind || !isRecord(traits)) continue;
+    const defaults: Record<string, unknown> = {};
+    for (const [name, spec] of Object.entries(traits)) {
+      defaults[name] = isRecord(spec) ? spec.default : undefined;
+    }
+    kinds.set(kind, { kind, defaults });
+  }
+  if (kinds.size === 0) {
+    return { ok: false, code: "instruments.contract" };
+  }
+  return { ok: true, kinds };
+}
+
+/**
+ * The traits of an instrument's model: the document's, which manyui-core
+ * validated, then those the host writes. `label` is the document's `name`;
+ * `mode` is "indicator"; `_heartbeat` is 0 and `_session` empty; the ranges
+ * by role become the module's `ranges`, coloured from `colours`, when the
+ * kind has that trait. A role without a colour is drawn as the library
+ * draws a range.
+ */
+export function instrumentTraits(
+  widget: InstrumentWidget,
+  contract: ContractWidget,
+  colours: RangeColours,
+): Record<string, unknown> {
+  const traits: Record<string, unknown> = { ...widget.traits };
+  traits._kind = widget.kind;
+  traits.label = widget.name;
+  traits.mode = "indicator";
+  traits._heartbeat = 0;
+  traits._session = "";
+  if (Object.hasOwn(contract.defaults, "ranges")) {
+    traits.ranges = (widget.ranges ?? []).map(({ from, to, role }) =>
+      colours[role] ? { from, to, color: colours[role] } : { from, to },
+    );
+  }
+  return traits;
+}
+
+/** A listener of the model, as AFM modules give them. */
+type Handler = (...args: unknown[]) => void;
+
+/** The same JSON value: numbers, strings, booleans, null, arrays, objects. */
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => same(item, b[index]));
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && same(a[key], b[key]));
+  }
+  return false;
+}
+
+/**
+ * An instrument's AFM model (the anywidget front-end module interface):
+ * the traits, read only. `set`, `save_changes` and `send` do nothing in
+ * stage 1, since nothing leaves an instrument; they never throw, because
+ * the library's pointer handlers call them.
+ */
+export class InstrumentModel {
+  #traits: Record<string, unknown>;
+  #defaults: Record<string, unknown>;
+  #handlers = new Map<string, Handler[]>();
+  /** Only Jupyter has a widget manager; this host has none. */
+  readonly widget_manager: undefined = undefined;
+
+  /** `defaults` answer `get` for the traits the document leaves out. */
+  constructor(traits: Record<string, unknown>, defaults: Record<string, unknown> = {}) {
+    this.#traits = { ...traits };
+    // Each model its own copy: a module never shares a value between two.
+    this.#defaults = structuredClone(defaults);
+  }
+
+  get(name: string): unknown {
+    if (Object.hasOwn(this.#traits, name)) return this.#traits[name];
+    return Object.hasOwn(this.#defaults, name) ? this.#defaults[name] : undefined;
+  }
+
+  set(_name: string, _value: unknown): void {}
+
+  save_changes(): void {}
+
+  send(_content?: unknown, _callbacks?: unknown, _buffers?: unknown): void {}
+
+  /** Listen to `event` (`change:<trait>`, `change`, `msg:custom`, …). */
+  on(event: string, callback: Handler): void {
+    if (typeof event !== "string" || typeof callback !== "function") return;
+    for (const name of event.split(/\s+/)) {
+      if (!name) continue;
+      const handlers = this.#handlers.get(name);
+      if (handlers) handlers.push(callback);
+      else this.#handlers.set(name, [callback]);
+    }
+  }
+
+  /**
+   * Stop listening: `callback` on `event`; every listener of `event`
+   * without a callback; `callback` on every event without an event; every
+   * listener with neither.
+   */
+  off(event?: string | null, callback?: Handler | null): void {
+    const names = typeof event === "string" ? event.split(/\s+/).filter(Boolean) : [...this.#handlers.keys()];
+    for (const name of names) {
+      if (typeof callback !== "function") {
+        this.#handlers.delete(name);
+        continue;
+      }
+      const handlers = this.#handlers.get(name)?.filter((handler) => handler !== callback);
+      if (handlers?.length) this.#handlers.set(name, handlers);
+      else this.#handlers.delete(name);
+    }
+  }
+
+  /**
+   * The traits of a new revision: each trait that changed (or left, and so
+   * reads its default) fires `change:<trait>` with the model and its value,
+   * then `change` fires once. A trait unchanged keeps its value, the same
+   * object, so that the module does not read it again. Returns the names
+   * changed.
+   */
+  update(traits: Record<string, unknown>): string[] {
+    const changed: string[] = [];
+    const next: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(traits)) {
+      if (Object.hasOwn(this.#traits, name) && same(this.#traits[name], value)) {
+        next[name] = this.#traits[name];
+      } else {
+        next[name] = value;
+        changed.push(name);
+      }
+    }
+    for (const name of Object.keys(this.#traits)) {
+      if (!Object.hasOwn(traits, name)) changed.push(name);
+    }
+    this.#traits = next;
+    for (const name of changed) this.#emit(`change:${name}`, this, this.get(name));
+    if (changed.length) this.#emit("change", this);
+    return changed;
+  }
+
+  /** Drop every listener: the model is gone. */
+  close(): void {
+    this.#handlers.clear();
+  }
+
+  #emit(event: string, ...args: unknown[]): void {
+    // A copy: a listener may call `off`.
+    for (const handler of [...(this.#handlers.get(event) ?? [])]) {
+      try {
+        handler(...args);
+      } catch (error) {
+        // The module's mistake, reported as an uncaught error, never the
+        // component's draw stopped.
+        globalThis.reportError?.(error);
+      }
+    }
+  }
+}
+
+/** A control in a trait's text: the module would draw it raw (MUI-057). */
+function holdsControl(value: unknown): boolean {
+  if (typeof value === "string") return /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value);
+  if (Array.isArray(value)) return value.some(holdsControl);
+  if (isRecord(value)) return Object.values(value).some(holdsControl);
+  return false;
+}
+
+/** An AFM module's widget: `render` and, if it has one, `initialize`. */
+interface Definition {
+  render(props: { model: InstrumentModel; el: HTMLElement }): unknown;
+  initialize?(props: { model: InstrumentModel }): unknown;
+}
+
+/** The widget an AFM module exports: by default, or as a factory, or named. */
+async function definitionOf(module: unknown): Promise<Definition | null> {
+  if (typeof module !== "object" || module === null) return null;
+  const namespace = module as Record<string, unknown>;
+  let definition: unknown = namespace.default ?? namespace;
+  if (typeof definition === "function") {
+    definition = await (definition as () => unknown)();
+  }
+  if (typeof definition !== "object" || definition === null) return null;
+  const widget = definition as Record<string, unknown>;
+  if (typeof widget.render !== "function") return null;
+  if (widget.initialize !== undefined && typeof widget.initialize !== "function") return null;
+  return widget as unknown as Definition;
+}
+
+const thenable = (value: unknown): value is PromiseLike<unknown> =>
+  (typeof value === "object" || typeof value === "function") &&
+  value !== null &&
+  typeof (value as { then?: unknown }).then === "function";
+
+/** One instrument drawn by the module. */
+class View {
+  readonly kind: string;
+  readonly container: HTMLDivElement;
+  readonly model: InstrumentModel;
+  closed = false;
+  /** Given to the page: a later failure draws the text equivalent again. */
+  drawn = false;
+  #cleanups: (() => void)[] = [];
+
+  constructor(kind: string, container: HTMLDivElement, model: InstrumentModel) {
+    this.kind = kind;
+    this.container = container;
+    this.model = model;
+  }
+
+  /** A cleanup `render` or `initialize` returned, if a function. */
+  add(cleanup: unknown): void {
+    if (typeof cleanup !== "function") return;
+    if (this.closed) run(cleanup as () => void);
+    else this.#cleanups.push(cleanup as () => void);
+  }
+
+  /** The cleanups, the view's first; then its listeners and container go. */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const cleanup of this.#cleanups.reverse()) run(cleanup);
+    this.#cleanups = [];
+    this.model.close();
+    this.container.remove();
+  }
+}
+
+function run(cleanup: () => void): void {
+  try {
+    cleanup();
+  } catch (error) {
+    globalThis.reportError?.(error);
+  }
+}
+
+/** What the component gives the host. */
+export interface HostOptions {
+  /** Absolute URLs on the page's origin. */
+  files: { module: string; css: string; contract: string };
+  /** The contract version manyui-core pins (`ManyUI.instrumentContract`). */
+  version: string | null;
+  /** Why the option is refused before anything loads, if it is. */
+  refused?: string;
+  /** Where the stylesheet's `<link>` goes: the component's element. */
+  element: HTMLElement;
+  /** A failure: the instruments concerned are drawn as text. */
+  onError: (refusal: Refusal) => void;
+  /** The bundle is loaded, or an instrument failed late: draw again. */
+  onRedraw: () => void;
+}
+
+/**
+ * The instruments of one component. Nothing is fetched until a document
+ * holding an instrument is drawn; then the contract, the stylesheet and the
+ * module, once. Until they are loaded, and for good after any failure,
+ * `view` gives null and the component draws the text equivalent.
+ */
+export class InstrumentHost {
+  #options: HostOptions;
+  #state: "idle" | "loading" | "ready" | "failed" = "idle";
+  #kinds = new Map<string, ContractWidget>();
+  #definition: Definition | null = null;
+  #link: HTMLLinkElement | null = null;
+  /** The instruments drawn by the module, by widget ID. */
+  #views = new Map<string, View>();
+  /** The instruments of the draw in progress. */
+  #seen = new Set<string>();
+  /** Instruments that failed, drawn as text until they leave the document. */
+  #failed = new Set<string>();
+  #closed = false;
+
+  constructor(options: HostOptions) {
+    this.#options = options;
+  }
+
+  /** Before a draw. */
+  begin(): void {
+    this.#seen.clear();
+  }
+
+  /** After a draw: the instruments it did not draw have left. */
+  end(): void {
+    for (const [id, view] of this.#views) {
+      if (!this.#seen.has(id)) {
+        this.#views.delete(id);
+        view.close();
+      }
+    }
+    for (const id of this.#failed) {
+      if (!this.#seen.has(id)) this.#failed.delete(id);
+    }
+  }
+
+  /**
+   * The container in which the module draws `widget`, kept across
+   * revisions, or null to draw its text equivalent. `colours` gives the
+   * ranges' colours.
+   */
+  view(widget: InstrumentWidget, colours: () => RangeColours): HTMLElement | null {
+    this.#seen.add(widget.id);
+    if (this.#closed) return null;
+    if (this.#state === "idle") void this.#load();
+    if (this.#state !== "ready" || !this.#definition || this.#failed.has(widget.id)) return null;
+    const existing = this.#views.get(widget.id);
+    const contract = this.#kinds.get(widget.kind);
+    if (!contract) {
+      this.#drop(widget.id);
+      this.#fail(widget.id, "instruments.kind");
+      return null;
+    }
+    // A control in a trait's text would be drawn raw by the module: the
+    // text equivalent, escaped by the engine, is drawn instead (MUI-057).
+    if (holdsControl(widget.traits)) {
+      this.#drop(widget.id);
+      return null;
+    }
+    const traits = instrumentTraits(widget, contract, colours());
+    if (existing && existing.kind === widget.kind) {
+      existing.model.update(traits);
+      return existing.container;
+    }
+    this.#drop(widget.id);
+    return this.#start(widget, traits, contract, this.#definition);
+  }
+
+  /** A refused document: nothing is drawn any more. */
+  clear(): void {
+    for (const view of this.#views.values()) view.close();
+    this.#views.clear();
+    this.#failed.clear();
+  }
+
+  /** Unmount: every instrument and the stylesheet go. Idempotent. */
+  close(): void {
+    this.#closed = true;
+    this.clear();
+    this.#link?.remove();
+    this.#link = null;
+  }
+
+  #drop(id: string): void {
+    this.#views.get(id)?.close();
+    this.#views.delete(id);
+  }
+
+  #fail(id: string, code: string): void {
+    if (this.#failed.has(id)) return;
+    this.#failed.add(id);
+    // After the draw, which a host's callback that renders again would
+    // otherwise re-enter.
+    queueMicrotask(() => {
+      if (!this.#closed) this.#options.onError({ code, widget: id });
+    });
+  }
+
+  #start(widget: InstrumentWidget, traits: Record<string, unknown>, contract: ContractWidget, definition: Definition): HTMLElement | null {
+    const container = document.createElement("div");
+    container.className = "manyui-instrument-view";
+    container.dataset.kind = widget.kind;
+    // Display only, and its text equivalent is what assistive technology
+    // reads (MUI-056): the drawing takes no focus and no pointer, and is
+    // hidden from the accessibility tree.
+    container.setAttribute("inert", "");
+    container.setAttribute("aria-hidden", "true");
+    const model = new InstrumentModel(traits, contract.defaults);
+    const view = new View(widget.kind, container, model);
+    this.#views.set(widget.id, view);
+    const broken = (): void => {
+      if (view.closed) return;
+      const late = view.drawn;
+      if (this.#views.get(widget.id) === view) this.#views.delete(widget.id);
+      view.close();
+      this.#fail(widget.id, "instruments.render");
+      if (late) this.#options.onRedraw();
+    };
+    // `initialize`, then `render`, each awaited only if it returns a
+    // promise; each may return a cleanup.
+    const step = (call: () => unknown, next: (cleanup: unknown) => void): void => {
+      let value: unknown;
+      try {
+        value = call();
+      } catch {
+        broken();
+        return;
+      }
+      if (thenable(value)) {
+        value.then((cleanup) => (view.closed ? view.add(cleanup) : next(cleanup)), broken);
+      } else {
+        next(value);
+      }
+    };
+    step(
+      () => definition.initialize?.({ model }),
+      (cleanup) => {
+        view.add(cleanup);
+        step(
+          () => definition.render({ model, el: container }),
+          (cleanup) => view.add(cleanup),
+        );
+      },
+    );
+    if (view.closed) return null;
+    view.drawn = true;
+    return container;
+  }
+
+  async #load(): Promise<void> {
+    this.#state = "loading";
+    const code = await this.#fetch();
+    if (this.#closed) {
+      this.#link?.remove();
+      this.#link = null;
+      return;
+    }
+    if (code !== null) {
+      this.#state = "failed";
+      this.#link?.remove();
+      this.#link = null;
+      this.#options.onError({ code });
+      return;
+    }
+    this.#state = "ready";
+    this.#options.onRedraw();
+  }
+
+  /** Load the bundle; null, or why it failed. */
+  async #fetch(): Promise<string | null> {
+    const { files, version, refused } = this.#options;
+    if (refused !== undefined) return refused;
+    if (version === null) return "instruments.engine";
+    // The contract first: none of the host's code runs before its version
+    // is checked against the one that validated the documents.
+    let json: unknown;
+    try {
+      const response = await fetch(files.contract, { credentials: "same-origin", redirect: "error" });
+      if (!response.ok) return "instruments.contract";
+      json = await response.json();
+    } catch {
+      return "instruments.contract";
+    }
+    const read = readContract(json, version);
+    if (!read.ok) return read.code;
+    if (this.#closed) return null;
+    this.#kinds = read.kinds;
+    if (!(await this.#stylesheet(files.css))) return "instruments.css";
+    if (this.#closed) return null;
+    // The host's URL, never one a document gave.
+    try {
+      this.#definition = await definitionOf(await import(files.module));
+    } catch {
+      return "instruments.module";
+    }
+    return this.#definition ? null : "instruments.module";
+  }
+
+  /** The stylesheet, as a link to the host's URL: true once loaded. */
+  #stylesheet(url: string): Promise<boolean> {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = url;
+    this.#link = link;
+    const loaded = new Promise<boolean>((resolve) => {
+      link.addEventListener("load", () => resolve(true), { once: true });
+      link.addEventListener("error", () => resolve(false), { once: true });
+    });
+    this.#options.element.append(link);
+    return loaded;
+  }
+}

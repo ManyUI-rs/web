@@ -424,6 +424,19 @@ export class InstrumentHost {
     return this.#start(widget, traits, contract, this.#definition);
   }
 
+  /**
+   * The colours changed (a scheme, or the page's colours read again): every
+   * drawing goes, its cleanups run, and the next draw renders each anew in
+   * them. New `ranges` alone did not redraw a gauge's ranges on the build
+   * machine (anywidget-instruments defers a change, for one while the
+   * instrument is out of the viewport); a new render is what reliably
+   * does. Instruments that failed stay text.
+   */
+  restyle(): void {
+    for (const view of this.#views.values()) view.close();
+    this.#views.clear();
+  }
+
   /** A refused document: nothing is drawn any more. */
   clear(): void {
     for (const view of this.#views.values()) view.close();

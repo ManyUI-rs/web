@@ -82,6 +82,15 @@ export interface Options {
      * by default: instruments are drawn as their text equivalent.
      */
     instruments?: Instruments;
+    /**
+     * The colours. "inherit" (the default): the page's, read from custom
+     * properties on any ancestor, with the light palette as fallback, and no
+     * background of its own. "light", "dark", or "auto", which follows the
+     * page's `prefers-color-scheme` and changes with it: the component's own
+     * palette (WCAG AA) and background, the root's `data-scheme` saying the
+     * scheme drawn, "light" or "dark".
+     */
+    scheme?: "inherit" | "light" | "dark" | "auto";
 }
 /**
  * Where the host serves the pinned anywidget-instruments bundle, on the
@@ -108,6 +117,12 @@ export interface Component {
         width: number;
         height: number;
     };
+    /**
+     * Change the scheme, as the `scheme` option; nothing once unmounted. The
+     * same scheme again reads the colours again, the page's with "inherit",
+     * and draws the instruments anew in them.
+     */
+    scheme(scheme: "inherit" | "light" | "dark" | "auto"): void;
     /** Remove everything; idempotent, so StrictMode can mount twice. */
     unmount(): void;
 }

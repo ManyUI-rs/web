@@ -7,6 +7,14 @@
 // nothing (MUI-032). Styles are in `manyui-web.css`; tones come from the
 // CSS custom properties `--manyui-tone-*` (MUI-030).
 //
+// Its scheme is the `scheme` option. "inherit", the default, draws in the
+// page's colours, as custom properties the page sets on any ancestor, and
+// paints no background. "light" or "dark", or the page's
+// `prefers-color-scheme` with "auto", followed as it changes, are the
+// component's own: the root carries the scheme drawn in `data-scheme`, and
+// the stylesheet gives each its palette and background, the instruments'
+// `--awi-*` properties included (MUI-045: light and dark themes).
+//
 // Console widgets (MUI-046), secret and text entries (MUI-047, MUI-048),
 // drawing areas (MUI-055) and instruments (MUI-056) are drawn with the
 // text manyui-core gives the other renderers (`status_text`, `link_text`,
@@ -150,6 +158,15 @@ export interface Options {
    * by default: instruments are drawn as their text equivalent.
    */
   instruments?: Instruments;
+  /**
+   * The colours. "inherit" (the default): the page's, read from custom
+   * properties on any ancestor, with the light palette as fallback, and no
+   * background of its own. "light", "dark", or "auto", which follows the
+   * page's `prefers-color-scheme` and changes with it: the component's own
+   * palette (WCAG AA) and background, the root's `data-scheme` saying the
+   * scheme drawn, "light" or "dark".
+   */
+  scheme?: "inherit" | "light" | "dark" | "auto";
 }
 
 /**
@@ -175,6 +192,12 @@ export interface Component {
   render(document: string | object): boolean;
   /** The size a tiles widget gets, in CSS pixels. */
   tilesSize(): { width: number; height: number };
+  /**
+   * Change the scheme, as the `scheme` option; nothing once unmounted. The
+   * same scheme again reads the colours again, the page's with "inherit",
+   * and draws the instruments anew in them.
+   */
+  scheme(scheme: "inherit" | "light" | "dark" | "auto"): void;
   /** Remove everything; idempotent, so StrictMode can mount twice. */
   unmount(): void;
 }
@@ -374,9 +397,18 @@ class MountedComponent implements Component {
   #carets = new Map<string, () => void>();
   /** The host's instruments bundle, when it gave one (MUI-056). */
   #instruments: InstrumentHost | null = null;
+  /** The scheme asked for; "auto" follows the page's, "inherit" its colours. */
+  #scheme: "inherit" | "light" | "dark" | "auto" = "inherit";
+  /** The page's `prefers-color-scheme: dark`, listened to while "auto". */
+  #media: MediaQueryList | null = null;
+  /** The instruments are rendered anew at the next draw: the colours changed. */
+  #restyle = false;
+  #onMedia = (): void => {
+    if (this.#mounted) this.#applyScheme();
+  };
 
   // Partial: a script without types may give no options at all.
-  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments }: Partial<Options> = {}) {
+  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments, scheme = "inherit" }: Partial<Options> = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -391,6 +423,7 @@ class MountedComponent implements Component {
     if (density !== "normal" && density !== "compact") {
       throw new Error('manyui-web: density is "normal" or "compact"');
     }
+    checkScheme(scheme);
     this.#options = { onIntent, onSize, onError, activateOn, showTitle };
     // An entry that is not an origin is the host's mistake: refused here.
     this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
@@ -408,6 +441,10 @@ class MountedComponent implements Component {
     this.#root.className = "manyui";
     // A host's narrow panel may ask for tighter rows (manyui-web.css).
     if (density === "compact") this.#root.dataset.density = "compact";
+    // The scheme, before anything is drawn (manyui-web.css).
+    this.#scheme = scheme;
+    this.#listen();
+    this.#applyScheme();
     // A key the person did not mean for this screen never activates: not
     // an input method's composition, not a held Enter, which would go on
     // to the next screen (MUI-022). This covers the choice buttons, which
@@ -491,6 +528,59 @@ class MountedComponent implements Component {
     return true;
   }
 
+  /**
+   * Change the scheme: "inherit", the page's colours, or "light", "dark",
+   * or "auto", which follows the page's `prefers-color-scheme`. Called
+   * again with the same scheme, it reads the colours again: instruments
+   * are drawn anew in them, for a host whose own colours changed. Nothing
+   * once unmounted.
+   */
+  scheme(scheme: "inherit" | "light" | "dark" | "auto"): void {
+    checkScheme(scheme);
+    if (!this.#mounted) {
+      return;
+    }
+    this.#scheme = scheme;
+    this.#listen();
+    this.#applyScheme(true);
+  }
+
+  /** Listen to the page's scheme while "auto" only. */
+  #listen(): void {
+    const auto = this.#scheme === "auto";
+    if (auto && !this.#media) {
+      this.#media = globalThis.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
+      this.#media?.addEventListener("change", this.#onMedia);
+    } else if (!auto && this.#media) {
+      this.#media.removeEventListener("change", this.#onMedia);
+      this.#media = null;
+    }
+  }
+
+  /**
+   * Draw in the scheme asked for, or the page's. The stylesheet follows the
+   * root's `data-scheme`, absent for "inherit". The instruments read their
+   * colours when rendered, their ranges' included: when the scheme drawn
+   * changes, or when `again` (the host's `scheme()`), they are rendered
+   * anew in a new draw.
+   */
+  #applyScheme(again = false): void {
+    const scheme = this.#scheme;
+    const drawn = scheme === "inherit" ? undefined : scheme === "auto" ? (this.#media?.matches ? "dark" : "light") : scheme;
+    if (this.#root.dataset.scheme === drawn && !again) {
+      return;
+    }
+    if (drawn === undefined) {
+      delete this.#root.dataset.scheme;
+    } else {
+      this.#root.dataset.scheme = drawn;
+    }
+    if (this.#instruments && this.#document) {
+      this.#restyle = true;
+      this.#draw();
+    }
+  }
+
   /** Remove everything this component added; idempotent. */
   unmount(): void {
     if (!this.#mounted) {
@@ -500,6 +590,8 @@ class MountedComponent implements Component {
     cancelAnimationFrame(this.#frame);
     cancelAnimationFrame(this.#resizeFrame);
     this.#observer.disconnect();
+    this.#media?.removeEventListener("change", this.#onMedia);
+    this.#media = null;
     this.#root.remove();
     this.#probe.remove();
     // Each instrument's cleanup, its container, and the stylesheet's link.
@@ -613,6 +705,10 @@ class MountedComponent implements Component {
     }
     this.#deferred = false;
     this.#draws++;
+    if (this.#restyle) {
+      this.#restyle = false;
+      this.#instruments?.restyle();
+    }
     this.#drawnRevision = doc.revision;
     // Keep keyboard focus on the same widget, and the same part of it (a
     // filter's option, a pager's move), across redraws.
@@ -829,16 +925,17 @@ class MountedComponent implements Component {
 
   /**
    * The colours of the ranges' roles, from the scheme: the component's
-   * `--manyui-range-*` properties, as the page computes them, so that the
+   * `--manyui-range-*` properties, as the page or the scheme sets them, else
+   * the light palette, resolved by the stylesheet on the root, so that the
    * module's `ranges` trait gets colours and never a document's.
    */
   #rangeColours(): RangeColours {
     const style = getComputedStyle(this.#root);
     const tone = (name: string): string => style.getPropertyValue(name).trim();
     return {
-      normal: tone("--manyui-range-normal"),
-      warning: tone("--manyui-range-warning"),
-      alarm: tone("--manyui-range-alarm"),
+      normal: tone("--manyui-resolved-range-normal"),
+      warning: tone("--manyui-resolved-range-warning"),
+      alarm: tone("--manyui-resolved-range-alarm"),
     };
   }
 
@@ -1541,6 +1638,13 @@ function instrumentHost(
   });
 }
 
+/** A scheme option: "inherit", "light", "dark" or "auto"; anything else throws. */
+function checkScheme(scheme: unknown): void {
+  if (scheme !== "inherit" && scheme !== "light" && scheme !== "dark" && scheme !== "auto") {
+    throw new Error('manyui-web: scheme is "inherit", "light", "dark" or "auto"');
+  }
+}
+
 /** The drawn element matching `selector` that holds the event's target. */
 function closest(event: MouseEvent, selector: string): HTMLElement | SVGElement | null | undefined {
   const target = event.target;
@@ -1596,9 +1700,9 @@ function secretEntrySpoken(labels: Labels, { label, repeat, length }: SecretEntr
 /** The CSS colour of a tone (MUI-030). */
 function toneVar(tone: Tone): string {
   if (typeof tone === "object") {
-    return `var(--manyui-tone-category-${tone.category})`;
+    return `var(--manyui-resolved-tone-category-${tone.category})`;
   }
-  return `var(--manyui-tone-${tone})`;
+  return `var(--manyui-resolved-tone-${tone})`;
 }
 
 /** Text width in the label font, measured on a canvas. */

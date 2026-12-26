@@ -1,7 +1,55 @@
 /* The ManyUI `web` component. Hosts set the tones and may override any
    rule; colour is never the only cue (MUI-030). Defaults are the Tableau 10
-   palette plus two, on a white page. */
+   palette plus two, on a white page.
+
+   The scheme (the `scheme` option). With "inherit", the default, the root
+   has no `data-scheme`, paints no background and takes the page's text
+   colour, and every colour is a custom property read from the page: a
+   host sets it on the root or on any ancestor, and the light palette's
+   value is the fallback. With "light", "dark" or "auto", the root carries
+   `data-scheme="light"` or `"dark"`, paints its own background and text,
+   and sets the whole palette on itself, light then dark below: a host then
+   overrides a colour on `.manyui[data-scheme]` (both) or
+   `.manyui[data-scheme="dark"]` (dark), never on an ancestor. In dark,
+   text is at least 4.5:1 on the background and the frame fill, and marks,
+   rings and tones at least 3:1 (WCAG 2, AA); tests/scheme.test.mjs checks
+   both palettes and that the fallbacks are the light values. */
 .manyui {
+  /* The tones the rules and the instruments' ranges are drawn in, as the
+     page or the scheme sets them, else the light palette: read only,
+     resolved here so that an ancestor's value reaches them. A host sets
+     the names without `resolved-`. */
+  --manyui-resolved-tone-category-0: var(--manyui-tone-category-0, #4e79a7);
+  --manyui-resolved-tone-category-1: var(--manyui-tone-category-1, #59a14f);
+  --manyui-resolved-tone-category-2: var(--manyui-tone-category-2, #76b7b2);
+  --manyui-resolved-tone-category-3: var(--manyui-tone-category-3, #b07aa1);
+  --manyui-resolved-tone-category-4: var(--manyui-tone-category-4, #edc948);
+  --manyui-resolved-tone-category-5: var(--manyui-tone-category-5, #9c755f);
+  --manyui-resolved-tone-category-6: var(--manyui-tone-category-6, #f28e2b);
+  --manyui-resolved-tone-category-7: var(--manyui-tone-category-7, #ff9da7);
+  --manyui-resolved-tone-category-8: var(--manyui-tone-category-8, #bab0ac);
+  --manyui-resolved-tone-category-9: var(--manyui-tone-category-9, #8cd17d);
+  --manyui-resolved-tone-category-10: var(--manyui-tone-category-10, #a0cbe8);
+  --manyui-resolved-tone-category-11: var(--manyui-tone-category-11, #d4a6c8);
+  --manyui-resolved-tone-neutral: var(--manyui-tone-neutral, #79706e);
+  --manyui-resolved-tone-warning: var(--manyui-tone-warning, #e15759);
+  --manyui-resolved-tone-positive: var(--manyui-tone-positive, #2e7d32);
+  --manyui-resolved-tone-caution: var(--manyui-tone-caution, #a15c00);
+  --manyui-resolved-tone-critical: var(--manyui-tone-critical, var(--manyui-resolved-tone-warning));
+  --manyui-resolved-tone-accent: var(--manyui-tone-accent, #4e79a7);
+  --manyui-resolved-range-normal: var(--manyui-range-normal, var(--manyui-resolved-tone-accent));
+  --manyui-resolved-range-warning: var(--manyui-range-warning, var(--manyui-resolved-tone-caution));
+  --manyui-resolved-range-alarm: var(--manyui-range-alarm, var(--manyui-resolved-tone-critical));
+  font: inherit;
+  color: inherit;
+}
+
+/* An explicit scheme: the light palette, set on the root, and the root's
+   own background and text. */
+.manyui[data-scheme] {
+  color-scheme: light;
+  --manyui-background: #fff;
+  --manyui-text: #1c1e21;
   --manyui-tone-category-0: #4e79a7;
   --manyui-tone-category-1: #59a14f;
   --manyui-tone-category-2: #76b7b2;
@@ -28,8 +76,48 @@
   --manyui-range-normal: var(--manyui-tone-accent);
   --manyui-range-warning: var(--manyui-tone-caution);
   --manyui-range-alarm: var(--manyui-tone-critical);
-  font: inherit;
-  color: inherit;
+  /* Tiles: directories' fill, the separator between files, labels on their
+     halo, the selection's two rings and the name of the selection. */
+  --manyui-frame-fill: #f4f4f4;
+  --manyui-tile-separator: #fff;
+  --manyui-tile-text: #000;
+  --manyui-tile-halo: rgb(255 255 255 / 0.7);
+  --manyui-selection: #000;
+  --manyui-selection-inner: #fff;
+  --manyui-name-background: rgb(255 255 255 / 0.9);
+  --manyui-focus-ring: Highlight;
+  --manyui-link: LinkText;
+  --manyui-untrusted-border: currentColor;
+  --manyui-untrusted-background: rgb(0 0 0 / 0.04);
+  color: var(--manyui-text);
+  background: var(--manyui-background);
+}
+
+/* Dark, from manyui-raster's `Scheme::dark()`: the background, its text, and
+   the tones lightened for it. Categories stay: they are tiles' fills, and a
+   label is drawn on its halo, not on the background. Contrast on the
+   background (#181a1d), and on the frame fill (#24272b): text 15.0 and
+   12.9, link 8.1 and 6.9, warning 6.6 and 5.7; accent and focus ring 7.2
+   and 6.2, positive 7.8 and 6.7, caution 8.7 and 7.5, neutral 6.8 and 5.9. */
+.manyui[data-scheme="dark"] {
+  color-scheme: dark;
+  --manyui-background: #181a1d;
+  --manyui-text: #eceef1;
+  --manyui-tone-neutral: #a8a09e;
+  --manyui-tone-warning: #f47a7a;
+  --manyui-tone-positive: #6cc070;
+  --manyui-tone-caution: #f0aa3c;
+  --manyui-tone-accent: #6eaaf0;
+  --manyui-frame-fill: #24272b;
+  --manyui-tile-separator: #181a1d;
+  --manyui-tile-text: #fff;
+  --manyui-tile-halo: rgb(0 0 0 / 0.7);
+  --manyui-selection: #eceef1;
+  --manyui-selection-inner: #181a1d;
+  --manyui-name-background: rgb(24 26 29 / 0.9);
+  --manyui-focus-ring: #6eaaf0;
+  --manyui-link: #7cb4f5;
+  --manyui-untrusted-background: rgb(255 255 255 / 0.06);
 }
 
 .manyui-tiles {
@@ -180,7 +268,7 @@
 }
 
 .manyui-muted { opacity: 0.75; }
-.manyui-warning strong { color: var(--manyui-tone-warning); }
+.manyui-warning strong { color: var(--manyui-resolved-tone-warning); }
 
 /* Console widgets (MUI-046). Every target is at least 44 CSS px. */
 .manyui-link,
@@ -210,16 +298,16 @@
 .manyui-link-target { overflow-wrap: anywhere; }
 
 .manyui-status {
-  --manyui-status-tone: var(--manyui-tone-neutral);
+  --manyui-status-tone: var(--manyui-resolved-tone-neutral);
   padding-inline-start: 0.5em;
   border-inline-start: 0.5em solid var(--manyui-status-tone);
 }
 
-.manyui-status-positive { --manyui-status-tone: var(--manyui-tone-positive); }
-.manyui-status-caution { --manyui-status-tone: var(--manyui-tone-caution); }
+.manyui-status-positive { --manyui-status-tone: var(--manyui-resolved-tone-positive); }
+.manyui-status-caution { --manyui-status-tone: var(--manyui-resolved-tone-caution); }
 /* Drawn like a warning. */
 .manyui-status-critical {
-  --manyui-status-tone: var(--manyui-tone-critical);
+  --manyui-status-tone: var(--manyui-resolved-tone-critical);
   font-weight: bold;
 }
 
@@ -321,14 +409,44 @@
 
 .manyui .manyui-instrument-view .awi-root {
   --awi-fg: currentColor;
-  --awi-accent: var(--manyui-tone-accent);
-  --awi-ok: var(--manyui-tone-positive);
-  --awi-warn: var(--manyui-tone-caution);
-  --awi-danger: var(--manyui-tone-critical);
-  --awi-alarm-lo: var(--manyui-tone-caution);
-  --awi-alarm-hi: var(--manyui-tone-caution);
-  --awi-alarm-lolo: var(--manyui-tone-critical);
-  --awi-alarm-hihi: var(--manyui-tone-critical);
+  --awi-accent: var(--manyui-resolved-tone-accent);
+  --awi-ok: var(--manyui-resolved-tone-positive);
+  --awi-warn: var(--manyui-resolved-tone-caution);
+  --awi-danger: var(--manyui-resolved-tone-critical);
+  --awi-alarm-lo: var(--manyui-resolved-tone-caution);
+  --awi-alarm-hi: var(--manyui-resolved-tone-caution);
+  --awi-alarm-lolo: var(--manyui-resolved-tone-critical);
+  --awi-alarm-hihi: var(--manyui-resolved-tone-critical);
+}
+
+/* Dark: the library's own light faces, plots, tracks and knobs become the
+   scheme's, as its dark theme maps them (which a document cannot ask for).
+   The background shows through. Contrast: text on the face 12.9, muted
+   text 6.9 on it and 8.0 on the plot; the face's outline 4.1 on the face
+   and 4.8 on the background; the fill 4.2 on its track. */
+.manyui[data-scheme="dark"] .manyui-instrument-view .awi-root {
+  --awi-bg: transparent;
+  --awi-muted: #aab0b8;
+  --awi-face: #24272b;
+  --awi-face-stroke: #80868f;
+  --awi-plot-bg: var(--manyui-background);
+  --awi-grid: #3a3f46;
+  --awi-fill: var(--manyui-resolved-tone-accent);
+  --awi-track: #3d424a;
+  --awi-knob: #4b5563;
+  --awi-knob-stroke: #aab0b8;
+  --awi-pointer: currentColor;
+  --awi-trace-0: var(--manyui-resolved-tone-accent);
+  --awi-trace-6: #f472b6;
+  --awi-trace-7: #84cc16;
+  --awi-hp-track: #3d424a;
+  --awi-hp-normal: #6b7280;
+  --awi-hp-pointer: currentColor;
+  --awi-stack-blue: #3b82f6;
+  --awi-ne107-maintenance: #3b82f6;
+  --awi-lamp-ink-blue: #111827;
+  --awi-proc-off: #24272b;
+  --awi-pipe: #6b7280;
 }
 
 /* A console (ts/app.ts): the same view on a phone and a computer, by

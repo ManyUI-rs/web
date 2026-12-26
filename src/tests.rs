@@ -1031,7 +1031,10 @@ fn untrusted_text_keeps_its_escape() {
 #[test]
 fn the_instrument_contract_version_is_core_s() {
     // MUI-056: the page checks a host's contract.json against it.
-    assert_eq!(INSTRUMENT_CONTRACT_VERSION, manyui_core::INSTRUMENT_CONTRACT_VERSION);
+    assert_eq!(
+        INSTRUMENT_CONTRACT_VERSION,
+        manyui_core::INSTRUMENT_CONTRACT_VERSION
+    );
     assert_eq!(INSTRUMENT_CONTRACT_VERSION, "0.1.0.dev0");
 }
 

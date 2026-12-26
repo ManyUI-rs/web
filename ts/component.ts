@@ -192,7 +192,11 @@ export interface Component {
   render(document: string | object): boolean;
   /** The size a tiles widget gets, in CSS pixels. */
   tilesSize(): { width: number; height: number };
-  /** Change the scheme, as the `scheme` option; nothing once unmounted. */
+  /**
+   * Change the scheme, as the `scheme` option; nothing once unmounted. The
+   * same scheme again reads the colours again, the page's with "inherit",
+   * and draws the instruments anew in them.
+   */
   scheme(scheme: "inherit" | "light" | "dark" | "auto"): void;
   /** Remove everything; idempotent, so StrictMode can mount twice. */
   unmount(): void;
@@ -397,6 +401,8 @@ class MountedComponent implements Component {
   #scheme: "inherit" | "light" | "dark" | "auto" = "inherit";
   /** The page's `prefers-color-scheme: dark`, listened to while "auto". */
   #media: MediaQueryList | null = null;
+  /** The instruments are rendered anew at the next draw: the colours changed. */
+  #restyle = false;
   #onMedia = (): void => {
     if (this.#mounted) this.#applyScheme();
   };
@@ -524,7 +530,9 @@ class MountedComponent implements Component {
 
   /**
    * Change the scheme: "inherit", the page's colours, or "light", "dark",
-   * or "auto", which follows the page's `prefers-color-scheme`. Nothing
+   * or "auto", which follows the page's `prefers-color-scheme`. Called
+   * again with the same scheme, it reads the colours again: instruments
+   * are drawn anew in them, for a host whose own colours changed. Nothing
    * once unmounted.
    */
   scheme(scheme: "inherit" | "light" | "dark" | "auto"): void {
@@ -534,7 +542,7 @@ class MountedComponent implements Component {
     }
     this.#scheme = scheme;
     this.#listen();
-    this.#applyScheme();
+    this.#applyScheme(true);
   }
 
   /** Listen to the page's scheme while "auto" only. */
@@ -551,13 +559,15 @@ class MountedComponent implements Component {
 
   /**
    * Draw in the scheme asked for, or the page's. The stylesheet follows the
-   * root's `data-scheme`, absent for "inherit"; the instruments' ranges get
-   * their colours when drawn, so a document holding them is drawn again.
+   * root's `data-scheme`, absent for "inherit". The instruments read their
+   * colours when rendered, their ranges' included: when the scheme drawn
+   * changes, or when `again` (the host's `scheme()`), they are rendered
+   * anew in a new draw.
    */
-  #applyScheme(): void {
+  #applyScheme(again = false): void {
     const scheme = this.#scheme;
     const drawn = scheme === "inherit" ? undefined : scheme === "auto" ? (this.#media?.matches ? "dark" : "light") : scheme;
-    if (this.#root.dataset.scheme === drawn) {
+    if (this.#root.dataset.scheme === drawn && !again) {
       return;
     }
     if (drawn === undefined) {
@@ -566,6 +576,7 @@ class MountedComponent implements Component {
       this.#root.dataset.scheme = drawn;
     }
     if (this.#instruments && this.#document) {
+      this.#restyle = true;
       this.#draw();
     }
   }
@@ -694,6 +705,10 @@ class MountedComponent implements Component {
     }
     this.#deferred = false;
     this.#draws++;
+    if (this.#restyle) {
+      this.#restyle = false;
+      this.#instruments?.restyle();
+    }
     this.#drawnRevision = doc.revision;
     // Keep keyboard focus on the same widget, and the same part of it (a
     // filter's option, a pager's move), across redraws.

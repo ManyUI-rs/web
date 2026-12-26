@@ -123,6 +123,15 @@ export declare class InstrumentHost {
      * ranges' colours.
      */
     view(widget: InstrumentWidget, colours: () => RangeColours): HTMLElement | null;
+    /**
+     * The colours changed (a scheme, or the page's colours read again): every
+     * drawing goes, its cleanups run, and the next draw renders each anew in
+     * them. New `ranges` alone did not redraw a gauge's ranges on the build
+     * machine (anywidget-instruments defers a change, for one while the
+     * instrument is out of the viewport); a new render is what reliably
+     * does. Instruments that failed stay text.
+     */
+    restyle(): void;
     /** A refused document: nothing is drawn any more. */
     clear(): void;
     /** Unmount: every instrument and the stylesheet go. Idempotent. */

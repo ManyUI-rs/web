@@ -117,7 +117,11 @@ export interface Component {
         width: number;
         height: number;
     };
-    /** Change the scheme, as the `scheme` option; nothing once unmounted. */
+    /**
+     * Change the scheme, as the `scheme` option; nothing once unmounted. The
+     * same scheme again reads the colours again, the page's with "inherit",
+     * and draws the instruments anew in them.
+     */
     scheme(scheme: "inherit" | "light" | "dark" | "auto"): void;
     /** Remove everything; idempotent, so StrictMode can mount twice. */
     unmount(): void;

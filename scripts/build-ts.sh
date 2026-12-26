@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 out=${1:-dist/js}
-entries="engine component app"
+entries="engine component app instruments"
 
 for tool in bun tsc; do
     if ! command -v "$tool" > /dev/null; then
@@ -34,11 +34,12 @@ mkdir -p "$out"
 
 # The modules, one per source, transpiled and not bundled: --no-bundle
 # strips the types and keeps every import as written ("./engine.js"), so
-# the three files load unbundled in the browser and component.js and
-# app.js share engine.js. --root ts keeps the names flat (dist/js/app.js);
-# --target browser and --format esm are the defaults, written for the
-# reader; no source map, so that nothing names the build directory; no
-# minifying, so that a host can read what it serves.
+# the files load unbundled in the browser, component.js and app.js share
+# engine.js, and component.js imports instruments.js (MUI-056). --root ts
+# keeps the names flat (dist/js/app.js); --target browser and --format esm
+# are the defaults, written for the reader; no source map, so that nothing
+# names the build directory; no minifying, so that a host can read what it
+# serves.
 set --
 for entry in $entries; do
     set -- "$@" "ts/$entry.ts"

@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Golden declarations
 
-`tests/declarations.test.mjs` compares each `dist/js/*.d.ts` that `scripts/build-ts.sh` generates with its copy here, byte for byte, so that a change to the public API of `engine`, `component` or `app`, or to how tsc writes it, shows in review. After a deliberate change, rewrite them and review the diff:
+`tests/declarations.test.mjs` compares each `dist/js/*.d.ts` that `scripts/build-ts.sh` generates with its copy here, byte for byte, so that a change to the public API of `engine`, `component`, `app` or `instruments`, or to how tsc writes it, shows in review. After a deliberate change, rewrite them and review the diff:
 
 ```sh
 sh scripts/build-ts.sh

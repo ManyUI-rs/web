@@ -9,7 +9,7 @@
 //! - `show/plain`, `show/huge`, `show/latin1`: answers the host refuses
 //!   (not JSON, too large, not UTF-8), which reach the engine as status 0.
 use manyui_app::{
-    export_engine, AppIntent, ApiPath, Effect, Engine, Method, NavEntry, Request, RequestId,
+    export_engine, ApiPath, AppIntent, Effect, Engine, Method, NavEntry, Request, RequestId,
     Response, Route, StreamEvent, Subscription, SubscriptionId, View,
 };
 use manyui_core::{Align, Column, Document, ItemAction, TableRow, Widget};
@@ -67,8 +67,8 @@ impl Demo {
         let Some(shown) = self.route.clone() else {
             return;
         };
-        let document = Document::new(shown.as_str().into(), title.into(), body)
-            .expect("a demo document");
+        let document =
+            Document::new(shown.as_str().into(), title.into(), body).expect("a demo document");
         self.view = View::new(shown.clone(), document, self.navigation(shown.as_str()))
             .ok()
             .map(|view| view.with_stale_after(60_000));
@@ -173,11 +173,16 @@ impl Engine for Demo {
         if response.status == 401 {
             return vec![Effect::SignIn];
         }
-        let at = self.route.as_ref().map(|r| r.as_str().to_owned()).unwrap_or_default();
+        let at = self
+            .route
+            .as_ref()
+            .map(|r| r.as_str().to_owned())
+            .unwrap_or_default();
         if at == "nodes" {
             // The stream may have answered first: merge, never drop a node
             // it brought.
-            let listed: Vec<(String, String)> = serde_json::from_str(&response.body).unwrap_or_default();
+            let listed: Vec<(String, String)> =
+                serde_json::from_str(&response.body).unwrap_or_default();
             for node in listed {
                 self.upsert(node);
             }

@@ -15,6 +15,11 @@
 // engine escaped it, with manyui-core's `escape_untrusted`, and always as
 // text, never as markup.
 //
+// With the `instruments` option, instruments are drawn by the
+// anywidget-instruments bundle the host pins and serves (instruments.ts),
+// their text equivalent kept for assistive technology; without it, or on
+// any failure, as their text equivalent.
+//
 // Public text holds any character (MUI-057). Each text of the document is
 // drawn in its own bidirectional isolate, a `<bdi dir="auto">`, so that no
 // character of one text reorders another, a label, a separator or a mark,
@@ -34,6 +39,8 @@
 
 import type { Event, ManyUI, Refusal } from "./engine.js";
 import type { Answer, Engine, Focus, ListKeyName, Request, TextEdit, TileKeyName, Untrusted } from "./engine.js";
+import type { InstrumentWidget, RangeColours } from "./instruments.js";
+import { InstrumentHost } from "./instruments.js";
 
 export interface Size {
   /** The element's size, in CSS pixels. */
@@ -105,7 +112,11 @@ export interface Options {
   onIntent?: (event: Event) => void;
   /** When mounted and on every resize. */
   onSize?: (size: Size) => void;
-  /** Why a document was refused: nothing is drawn. */
+  /**
+   * Why a document was refused: nothing is drawn. Also why instruments are
+   * drawn as their text equivalent (MUI-056): a code starting with
+   * `instruments.`, with the instrument's ID when it concerns one.
+   */
   onError?: (refusal: Refusal) => void;
   labels?: Partial<Labels>;
   /**
@@ -133,6 +144,30 @@ export interface Options {
    * smaller indent and a tinted focused row, for a narrow side panel.
    */
   density?: "normal" | "compact";
+  /**
+   * Draw instruments with anywidget-instruments' own front end (MUI-056):
+   * the bundle the host pins by SHA-256 and serves on its own origin. None
+   * by default: instruments are drawn as their text equivalent.
+   */
+  instruments?: Instruments;
+}
+
+/**
+ * Where the host serves the pinned anywidget-instruments bundle, on the
+ * page's origin (MUI-056): its ES module, its stylesheet and its
+ * `contract.json`. A document never names any of them.
+ */
+export interface Instruments {
+  module: string | URL;
+  css: string | URL;
+  contract: string | URL;
+  /**
+   * "page": the module runs in the page, allowed only for a display-only
+   * bundle the host pins and serves itself. "frame", a sandboxed frame, is
+   * reserved: it is refused for now (`instruments.isolation`), and
+   * instruments are drawn as text.
+   */
+  isolation: "page" | "frame";
 }
 
 export interface Component {
@@ -258,7 +293,7 @@ type Widget =
   | SecretEntryWidget
   | TextEntryWidget
   | { type: "drawing"; id: string; name: string; text: string }
-  | { type: "instrument"; id: string; kind: string; name: string; text: string };
+  | InstrumentWidget;
 
 interface DrawnDocument {
   title: string;
@@ -337,9 +372,11 @@ class MountedComponent implements Component {
   #refocus = new Map<string, (item: string | null) => void>();
   /** Per text entry drawn: put the caret at the document's caret. */
   #carets = new Map<string, () => void>();
+  /** The host's instruments bundle, when it gave one (MUI-056). */
+  #instruments: InstrumentHost | null = null;
 
   // Partial: a script without types may give no options at all.
-  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal" }: Partial<Options> = {}) {
+  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments }: Partial<Options> = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -357,6 +394,15 @@ class MountedComponent implements Component {
     this.#options = { onIntent, onSize, onError, activateOn, showTitle };
     // An entry that is not an origin is the host's mistake: refused here.
     this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
+    if (instruments !== undefined) {
+      this.#instruments = instrumentHost(element, manyui, instruments, {
+        onError: (refusal) => this.#options.onError?.(refusal),
+        // Loaded, or an instrument failed late: the current document again.
+        onRedraw: () => {
+          if (this.#mounted && this.#document) this.#draw();
+        },
+      });
+    }
     this.#labels = { ...LABELS, ...labels };
     this.#root = document.createElement("div");
     this.#root.className = "manyui";
@@ -430,6 +476,7 @@ class MountedComponent implements Component {
       this.#composing = false;
       this.#deferred = false;
       this.#root.replaceChildren();
+      this.#instruments?.clear();
       this.#options.onError?.(answer.error);
       return false;
     }
@@ -455,6 +502,8 @@ class MountedComponent implements Component {
     this.#observer.disconnect();
     this.#root.remove();
     this.#probe.remove();
+    // Each instrument's cleanup, its container, and the stylesheet's link.
+    this.#instruments?.close();
     this.#engine.drop();
     this.#document = null;
     this.#untrusted = {};
@@ -575,6 +624,7 @@ class MountedComponent implements Component {
     const active = within ? within.dataset.widget : null;
     const part = active && within ? within.dataset.part : undefined;
     this.#carets.clear();
+    this.#instruments?.begin();
     const body = document.createElement("div");
     body.className = "manyui-body";
     body.append(this.#widget(doc.root));
@@ -599,6 +649,8 @@ class MountedComponent implements Component {
       }
     }
     this.#root.replaceChildren(title, body, footer);
+    // The instruments not drawn again have left: their cleanups run.
+    this.#instruments?.end();
     if (active) {
       const same = part === undefined ? "" : `[data-part="${CSS.escape(part)}"]`;
       (
@@ -755,16 +807,39 @@ class MountedComponent implements Component {
         // The host's text equivalent, never the strokes (MUI-055).
         return el("p", "manyui-drawing", bdi(widget.name), labels.separator, bdi(widget.text));
       case "instrument": {
-        // Its text equivalent, as the TUI draws it (MUI-056); drawing the
-        // instrument itself is a later stage.
+        // Its text equivalent, as the TUI draws it (MUI-056).
         const p = el("p", "manyui-instrument", bdi(widget.name), labels.separator, bdi(widget.text));
         p.dataset.kind = widget.kind;
-        return p;
+        // Drawn by the host's bundle, when it gave one and it loaded: the
+        // text equivalent stays, for assistive technology only, and the
+        // drawing is hidden from it, as on the desktop the drawing's own
+        // value interface would be read in its place.
+        const view = this.#instruments?.view(widget, () => this.#rangeColours()) ?? null;
+        if (!view) return p;
+        p.classList.add("manyui-hidden");
+        const box = el("div", "manyui-instrument-drawn", p, view);
+        box.dataset.kind = widget.kind;
+        return box;
       }
       default:
         // The engine refused anything else already.
         throw new Error("manyui-web: unexpected widget");
     }
+  }
+
+  /**
+   * The colours of the ranges' roles, from the scheme: the component's
+   * `--manyui-range-*` properties, as the page computes them, so that the
+   * module's `ranges` trait gets colours and never a document's.
+   */
+  #rangeColours(): RangeColours {
+    const style = getComputedStyle(this.#root);
+    const tone = (name: string): string => style.getPropertyValue(name).trim();
+    return {
+      normal: tone("--manyui-range-normal"),
+      warning: tone("--manyui-range-warning"),
+      alarm: tone("--manyui-range-alarm"),
+    };
   }
 
   #list(widget: ListWidget): HTMLElement {
@@ -1418,6 +1493,52 @@ class MountedComponent implements Component {
     });
     return box;
   }
+}
+
+/**
+ * The host of the `instruments` option (MUI-056). Its URLs are resolved
+ * against the page; any not on the page's origin, and the reserved
+ * "frame" isolation, are refused when the first instrument is drawn, with
+ * `onError`, and every instrument stays text.
+ */
+function instrumentHost(
+  element: HTMLElement,
+  manyui: ManyUI,
+  instruments: Instruments,
+  callbacks: { onError: (refusal: Refusal) => void; onRedraw: () => void },
+): InstrumentHost {
+  if (typeof instruments !== "object" || instruments === null) {
+    throw new Error("manyui-web: instruments is {module, css, contract, isolation}");
+  }
+  const { module, css, contract, isolation } = instruments;
+  for (const url of [module, css, contract]) {
+    if (typeof url !== "string" && !(url instanceof URL)) {
+      throw new Error("manyui-web: instruments.module, instruments.css and instruments.contract are URLs");
+    }
+  }
+  if (isolation !== "page" && isolation !== "frame") {
+    throw new Error('manyui-web: instruments.isolation is "page" (or "frame", reserved)');
+  }
+  // A URL that does not parse is the host's mistake: refused here.
+  const files = {
+    module: new URL(module, document.baseURI),
+    css: new URL(css, document.baseURI),
+    contract: new URL(contract, document.baseURI),
+  };
+  const page = globalThis.location?.origin;
+  const refused =
+    isolation === "frame"
+      ? "instruments.isolation"
+      : Object.values(files).some((url) => url.origin !== page)
+        ? "instruments.origin"
+        : undefined;
+  return new InstrumentHost({
+    files: { module: files.module.href, css: files.css.href, contract: files.contract.href },
+    version: typeof manyui.instrumentContract === "function" ? manyui.instrumentContract() : null,
+    refused,
+    element,
+    ...callbacks,
+  });
 }
 
 /** The drawn element matching `selector` that holds the event's target. */

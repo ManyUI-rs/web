@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+const types = {
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json",
+};
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function chrome() {
@@ -28,8 +30,10 @@ const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src
  * Serve the repository with a strict CSP. `api(request, response, url)`,
  * if given, answers first and returns true when it did; `fallback` maps a
  * path prefix to the file served under it (a single-page app's routes).
- * `/js/` is the built page code, `dist/js/` (scripts/build-ts.sh), as a
- * host serves the package's files.
+ * `/js/` is the built page code, `dist/js/` (scripts/build-ts.sh), and
+ * `/instruments/` the pinned anywidget-instruments bundle,
+ * `dist/instruments/` (scripts/build-instruments.sh), as a host serves the
+ * package's files.
  */
 export function serve(api = null, fallback = {}) {
   const server = createServer(async (request, response) => {
@@ -37,7 +41,7 @@ export function serve(api = null, fallback = {}) {
     if (api && (await api(request, response, url))) return;
     const prefix = Object.keys(fallback).find((start) => url.pathname.startsWith(start));
     const asked = prefix ? fallback[prefix] : decodeURIComponent(url.pathname);
-    const file = asked.startsWith("/js/") ? `/dist${asked}` : asked;
+    const file = asked.startsWith("/js/") || asked.startsWith("/instruments/") ? `/dist${asked}` : asked;
     const path = normalize(join(root, file));
     if (!path.startsWith(root)) {
       response.writeHead(403).end();
@@ -57,8 +61,12 @@ export function serve(api = null, fallback = {}) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-/** Open `url` in a headless browser and poll `expression` until done. */
-export async function run(binary, url, expression) {
+/**
+ * Open `url` in a headless browser and poll `expression` until done. With
+ * `accessibility`, gives `{value, tree}`: the value and the page's full
+ * accessibility tree, as Chromium computes it, once the page is done.
+ */
+export async function run(binary, url, expression, { accessibility = false } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "manyui-web-"));
   const browser = spawn(binary, ["--headless", "--no-sandbox", "--disable-gpu", "--window-size=800,900",
     "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
@@ -99,7 +107,12 @@ export async function run(binary, url, expression) {
       for (let i = 0; i < 300; i++) {
         await sleep(100);
         const value = (await send("Runtime.evaluate", { expression })).result?.result?.value;
-        if (value && value !== "running") return value;
+        if (value && value !== "running") {
+          if (!accessibility) return value;
+          await send("Accessibility.enable");
+          const tree = (await send("Accessibility.getFullAXTree")).result?.nodes ?? [];
+          return { value, tree };
+        }
       }
       throw new Error(`the page did not finish: ${console.join("; ")}`);
     } finally {

@@ -23,6 +23,7 @@
   "scripts": {
     "build": "cargo build --release --target wasm32-unknown-unknown",
     "build:ts": "sh scripts/build-ts.sh",
+    "build:instruments": "sh scripts/build-instruments.sh",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "sh scripts/build-ts.sh && node --test tests/*.test.mjs"
   }

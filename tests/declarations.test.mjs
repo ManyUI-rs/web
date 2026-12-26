@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 
-const names = ["engine", "component", "app"];
+const names = ["engine", "component", "app", "instruments"];
 const built = (name) => new URL(`../dist/js/${name}.d.ts`, import.meta.url);
 const golden = (name) => new URL(`./golden-dts/${name}.d.ts`, import.meta.url);
 

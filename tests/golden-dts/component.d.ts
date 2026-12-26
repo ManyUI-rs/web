@@ -44,7 +44,11 @@ export interface Options {
     onIntent?: (event: Event) => void;
     /** When mounted and on every resize. */
     onSize?: (size: Size) => void;
-    /** Why a document was refused: nothing is drawn. */
+    /**
+     * Why a document was refused: nothing is drawn. Also why instruments are
+     * drawn as their text equivalent (MUI-056): a code starting with
+     * `instruments.`, with the instrument's ID when it concerns one.
+     */
     onError?: (refusal: Refusal) => void;
     labels?: Partial<Labels>;
     /**
@@ -72,6 +76,29 @@ export interface Options {
      * smaller indent and a tinted focused row, for a narrow side panel.
      */
     density?: "normal" | "compact";
+    /**
+     * Draw instruments with anywidget-instruments' own front end (MUI-056):
+     * the bundle the host pins by SHA-256 and serves on its own origin. None
+     * by default: instruments are drawn as their text equivalent.
+     */
+    instruments?: Instruments;
+}
+/**
+ * Where the host serves the pinned anywidget-instruments bundle, on the
+ * page's origin (MUI-056): its ES module, its stylesheet and its
+ * `contract.json`. A document never names any of them.
+ */
+export interface Instruments {
+    module: string | URL;
+    css: string | URL;
+    contract: string | URL;
+    /**
+     * "page": the module runs in the page, allowed only for a display-only
+     * bundle the host pins and serves itself. "frame", a sandboxed frame, is
+     * reserved: it is refused for now (`instruments.isolation`), and
+     * instruments are drawn as text.
+     */
+    isolation: "page" | "frame";
 }
 export interface Component {
     /** Draw a document, for instance each revision; false if refused. */

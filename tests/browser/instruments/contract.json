@@ -1,0 +1,321 @@
+{
+  "$comment": "A test fixture of manyui-web (MUI-056), shaped as anywidget-instruments' contract.json: four kinds, no thermometer.",
+  "format": 1,
+  "version": "0.1.0.dev0",
+  "encoding": {},
+  "frameworkTraits": [],
+  "widgets": {
+    "Instrument": {
+      "class": "Instrument",
+      "kind": "",
+      "abstract": true,
+      "schema": "fixture",
+      "traits": {
+        "_kind": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "control",
+            "indicator"
+          ],
+          "default": "control",
+          "writer": "host"
+        },
+        "label": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "size": {
+          "type": "array",
+          "default": [
+            160,
+            160
+          ],
+          "writer": "host"
+        },
+        "_session": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "_heartbeat": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        }
+      },
+      "messages": []
+    },
+    "Tank": {
+      "class": "Tank",
+      "kind": "tank",
+      "abstract": false,
+      "schema": "fixture",
+      "traits": {
+        "_kind": {
+          "type": "const",
+          "values": [
+            "tank"
+          ],
+          "default": "tank",
+          "writer": "host"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "control",
+            "indicator"
+          ],
+          "default": "control",
+          "writer": "host"
+        },
+        "label": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "size": {
+          "type": "array",
+          "default": [
+            120,
+            200
+          ],
+          "writer": "host"
+        },
+        "_session": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "_heartbeat": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "value": {
+          "type": "number",
+          "default": 0,
+          "writer": "both"
+        },
+        "min": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "max": {
+          "type": "number",
+          "default": 100,
+          "writer": "host"
+        },
+        "unit": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        }
+      },
+      "messages": []
+    },
+    "Gauge": {
+      "class": "Gauge",
+      "kind": "gauge",
+      "abstract": false,
+      "schema": "fixture",
+      "traits": {
+        "_kind": {
+          "type": "const",
+          "values": [
+            "gauge"
+          ],
+          "default": "gauge",
+          "writer": "host"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "control",
+            "indicator"
+          ],
+          "default": "control",
+          "writer": "host"
+        },
+        "label": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "size": {
+          "type": "array",
+          "default": [
+            160,
+            160
+          ],
+          "writer": "host"
+        },
+        "_session": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "_heartbeat": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "value": {
+          "type": "number",
+          "default": 0,
+          "writer": "both"
+        },
+        "min": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "max": {
+          "type": "number",
+          "default": 100,
+          "writer": "host"
+        },
+        "unit": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "ranges": {
+          "type": "array",
+          "default": [],
+          "writer": "host"
+        }
+      },
+      "messages": []
+    },
+    "Meter": {
+      "class": "Meter",
+      "kind": "meter",
+      "abstract": false,
+      "schema": "fixture",
+      "traits": {
+        "_kind": {
+          "type": "const",
+          "values": [
+            "meter"
+          ],
+          "default": "meter",
+          "writer": "host"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "control",
+            "indicator"
+          ],
+          "default": "control",
+          "writer": "host"
+        },
+        "label": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "size": {
+          "type": "array",
+          "default": [
+            160,
+            160
+          ],
+          "writer": "host"
+        },
+        "_session": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "_heartbeat": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "value": {
+          "type": "number",
+          "default": 0,
+          "writer": "both"
+        },
+        "min": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "max": {
+          "type": "number",
+          "default": 100,
+          "writer": "host"
+        },
+        "unit": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        }
+      },
+      "messages": []
+    },
+    "Led": {
+      "class": "LED",
+      "kind": "led",
+      "abstract": false,
+      "schema": "fixture",
+      "traits": {
+        "_kind": {
+          "type": "const",
+          "values": [
+            "led"
+          ],
+          "default": "led",
+          "writer": "host"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "control",
+            "indicator"
+          ],
+          "default": "control",
+          "writer": "host"
+        },
+        "label": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "size": {
+          "type": "array",
+          "default": [
+            160,
+            160
+          ],
+          "writer": "host"
+        },
+        "_session": {
+          "type": "string",
+          "default": "",
+          "writer": "host"
+        },
+        "_heartbeat": {
+          "type": "number",
+          "default": 0,
+          "writer": "host"
+        },
+        "value": {
+          "type": "boolean",
+          "default": false,
+          "writer": "both"
+        }
+      },
+      "messages": []
+    }
+  }
+}

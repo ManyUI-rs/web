@@ -321,6 +321,44 @@
 
 .manyui-option[aria-pressed="true"] { font-weight: bold; }
 
+/* The choice that OK and Enter answer (MUI-052), as manyui-raster marks
+   its list's cursor with a dot: a dot before its label, drawn as a border
+   so that forced colours keep it, and bold, never colour alone (MUI-030).
+   It is empty text for assistive technology, which reads it as current. */
+.manyui-choice[aria-current="true"] { font-weight: bold; }
+
+.manyui-choice[aria-current="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border: 0.3em solid currentColor;
+  border-radius: 50%;
+  margin-inline-end: 0.4em;
+  vertical-align: 0.05em;
+}
+
+/* OK and Back (MUI-052): at the end of the screen, in its direction, Back
+   first; targets of at least 44 CSS px. */
+.manyui-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5em;
+  margin-block-start: 0.75em;
+}
+
+.manyui-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 1em;
+  font: inherit;
+}
+
+.manyui-button:focus-visible {
+  outline: 3px solid var(--manyui-focus-ring, Highlight);
+}
+
 /* Untrusted text (MUI-043): apart, labelled and dashed, never styled as
    the product's own text. */
 .manyui-untrusted {

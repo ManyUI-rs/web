@@ -577,6 +577,248 @@ fn enter_answers_only_a_screen_marked_ok() {
     assert_eq!(answer["event"]["choice"], json!("off"));
 }
 
+/// The right-to-left example of the playground's gallery, as its template
+/// fills it: a question in Arabic marked OK and Back (MUI-052), whose two
+/// options are no actions (MUI-051).
+fn language(extra: Value) -> String {
+    let mut document = json!({
+        "version": "manyui-document/1", "screen_id": "language", "title": "الإعدادات",
+        "dir": "rtl", "lang": "ar", "ok": true, "back": true,
+        "root": {"type": "group", "id": "main", "label": "", "children": [
+            {"type": "text", "id": "intro", "text": "اختر لغة الواجهة."},
+            {"type": "choice", "id": "arabic", "label": "العربية", "enabled": true},
+            {"type": "choice", "id": "english", "label": "English", "enabled": true}
+        ]}
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        if value.is_null() {
+            document.as_object_mut().unwrap().remove(key);
+        } else {
+            document[key] = value.clone();
+        }
+    }
+    document.to_string()
+}
+
+#[test]
+fn ok_does_what_enter_does_and_back_what_escape_does() {
+    let mut engine = Engine::new();
+    assert_eq!(engine.show(&language(json!({})))["ok"], json!(true));
+    // OK chooses the first enabled choice, where Enter in a text entry
+    // and the TUI's focus start.
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(
+        answer["event"],
+        json!({"type": "choice", "version": "manyui-intent/1", "screen_id": "language", "choice": "arabic"})
+    );
+    assert!(answer.get("outcome").is_none(), "{answer}");
+    // Back is no event: an outcome the host handles as its Escape.
+    let answer = call(&mut engine, json!({"op": "back"}));
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["event"], Value::Null);
+    assert_eq!(answer["outcome"], json!("cancel"));
+    // A new screen whose first choice is disabled: its target is the
+    // first enabled one, taken at once, and marked.
+    let mut skipped: Value = serde_json::from_str(&language(json!({}))).unwrap();
+    skipped["screen_id"] = json!("language-2");
+    skipped["root"]["children"][1]["enabled"] = json!(false);
+    let answer = engine.show(&skipped.to_string());
+    assert_eq!(answer["answers"], json!("english"), "{answer}");
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["event"]["choice"], json!("english"), "{answer}");
+    // Every choice disabled: OK acts on nothing, and nothing is marked.
+    skipped["root"]["children"][2]["enabled"] = json!(false);
+    let answer = engine.show(&skipped.to_string());
+    assert!(answer.get("answers").is_none(), "{answer}");
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["error"]["code"], json!("no-choice"));
+}
+
+#[test]
+fn a_target_a_revision_moved_is_confirmed_before_ok_acts() {
+    // KG-08d: the choice OK would answer becomes unavailable; the revision
+    // moves the target by itself, which is not marked, and the next OK
+    // only confirms where it went; the one after acts.
+    let mut engine = Engine::new();
+    let answer = engine.show(&language(json!({"revision": 1})));
+    assert_eq!(answer["answers"], json!("arabic"), "{answer}");
+    let mut moved: Value = serde_json::from_str(&language(json!({"revision": 2}))).unwrap();
+    moved["root"]["children"][1]["enabled"] = json!(false);
+    let answer = engine.show(&moved.to_string());
+    assert!(answer.get("answers").is_none(), "{answer}");
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["event"], Value::Null, "{answer}");
+    assert_eq!(answer["answers"], json!("english"));
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["event"]["choice"], json!("english"), "{answer}");
+    // A target kept by ID is the person's: it is not moved, even when a
+    // choice before it becomes enabled again.
+    let answer = engine.show(&language(json!({"revision": 3})));
+    assert_eq!(answer["answers"], json!("english"), "{answer}");
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["event"]["choice"], json!("english"), "{answer}");
+}
+
+/// A form marked OK whose text entry is followed by `choices`, of which
+/// `actions` are actions (MUI-051): the case of CA-03.
+fn form_with(choices: Value, actions: Value) -> String {
+    let entry = json!({"type": "text_entry", "id": "host", "label": "Host name",
+                       "value": "n1", "caret": 2, "max_length": 63, "enabled": true});
+    let mut children = vec![entry];
+    children.extend(choices.as_array().unwrap().iter().cloned());
+    let mut document = json!({
+        "version": "manyui-document/1", "screen_id": "form", "title": "Host", "ok": true,
+        "root": {"type": "group", "id": "g", "label": "", "children": children}
+    });
+    if actions
+        .as_array()
+        .is_some_and(|actions| !actions.is_empty())
+    {
+        document["actions"] = actions;
+    }
+    document.to_string()
+}
+
+/// A choice of `form_with`, labelled with its ID.
+fn option(id: &str, enabled: bool) -> Value {
+    json!({"type": "choice", "id": id, "label": id, "enabled": enabled})
+}
+
+#[test]
+fn enter_from_a_text_entry_never_takes_an_action() {
+    let enter = json!({"op": "enter", "widget": "host"});
+    // An option first, then an action: Enter takes the option, marked.
+    let mut engine = Engine::new();
+    let document = form_with(
+        json!([option("plain", true), option("save", true)]),
+        json!(["save"]),
+    );
+    let answer = engine.show(&document);
+    assert_eq!(answer["answers"], json!("plain"), "{answer}");
+    let answer = call(&mut engine, enter.clone());
+    assert_eq!(answer["event"]["choice"], json!("plain"), "{answer}");
+    // No enabled option, only an action: Enter does nothing, and nothing
+    // is marked (CA-03), as manyui-raster's cursor on an action.
+    let mut engine = Engine::new();
+    let document = form_with(
+        json!([option("plain", false), option("save", true)]),
+        json!(["save"]),
+    );
+    let answer = engine.show(&document);
+    assert!(answer.get("answers").is_none(), "{answer}");
+    let answer = call(&mut engine, enter.clone());
+    assert_eq!(answer["error"]["code"], json!("action"), "{answer}");
+    assert!(answer.get("event").is_none());
+    // The action itself is still made by a click.
+    let answer = call(&mut engine, json!({"op": "choose", "choice": "save"}));
+    assert_eq!(answer["event"]["choice"], json!("save"));
+    // An action before the options: the target is the first enabled
+    // choice, as manyui-raster's cursor starts, and Enter takes nothing.
+    let mut engine = Engine::new();
+    let document = form_with(
+        json!([option("cancel", true), option("plain", true)]),
+        json!(["cancel"]),
+    );
+    engine.show(&document);
+    let answer = call(&mut engine, enter);
+    assert_eq!(answer["error"]["code"], json!("action"), "{answer}");
+}
+
+#[test]
+fn enter_from_a_text_entry_confirms_a_moved_target_first() {
+    // KG-08d from a text entry, through a held Enter: the host's answer to
+    // the edit moves the target; the released Enter only confirms it.
+    let enter = json!({"op": "enter", "widget": "host"});
+    let mut engine = Engine::new();
+    let shown = form_with(
+        json!([option("first", true), option("second", true)]),
+        json!([]),
+    );
+    let mut document: Value = serde_json::from_str(&shown).unwrap();
+    document["revision"] = json!(1);
+    engine.show(&document.to_string());
+    let answer = edit(&mut engine, json!({"insert": "x"}));
+    assert!(answer["event"].is_object(), "{answer}");
+    assert_eq!(call(&mut engine, enter.clone())["held"], json!(true));
+    document["revision"] = json!(2);
+    document["root"]["children"][0]["value"] = json!("n1x");
+    document["root"]["children"][0]["caret"] = json!(3);
+    document["root"]["children"][1]["enabled"] = json!(false);
+    engine.show(&document.to_string());
+    let answer = call(&mut engine, json!({"op": "shown"}));
+    assert_eq!(answer["event"], Value::Null, "{answer}");
+    assert_eq!(answer["answers"], json!("second"));
+    let answer = call(&mut engine, enter);
+    assert_eq!(answer["event"]["choice"], json!("second"), "{answer}");
+}
+
+#[test]
+fn ok_on_a_screen_without_choices_confirms() {
+    let mut engine = Engine::new();
+    let notice = json!({
+        "version": "manyui-document/1", "screen_id": "notice", "title": "Notice", "ok": true,
+        "root": {"type": "group", "id": "g", "label": "", "children": [
+            {"type": "text", "id": "t", "text": "Done."}
+        ]}
+    });
+    assert_eq!(engine.show(&notice.to_string())["ok"], json!(true));
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["event"], Value::Null);
+    assert_eq!(answer["outcome"], json!("confirm"));
+    // Not marked Back: Back acts on nothing.
+    let answer = call(&mut engine, json!({"op": "back"}));
+    assert_eq!(answer["error"]["code"], json!("no-back"));
+}
+
+#[test]
+fn ok_is_only_on_a_screen_marked_ok_without_actions() {
+    let mut engine = Engine::new();
+    engine.show(&language(json!({"ok": null, "back": null})));
+    let refusals = [
+        (json!({"op": "ok"}), "no-ok"),
+        (json!({"op": "back"}), "no-back"),
+    ];
+    for (request, code) in refusals {
+        let answer = call(&mut engine, request);
+        assert_eq!(answer["error"]["code"], json!(code), "{answer}");
+        assert!(answer.get("event").is_none());
+    }
+    // A screen with an action of its own draws no OK (MUI-051, MUI-052).
+    engine.show(&language(json!({"actions": ["english"]})));
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["error"]["code"], json!("no-ok"));
+    let answer = call(&mut engine, json!({"op": "back"}));
+    assert_eq!(answer["outcome"], json!("cancel"));
+}
+
+#[test]
+fn ok_and_back_are_held_while_an_edit_is_in_flight() {
+    let mut engine = Engine::new();
+    let mut document: Value = serde_json::from_str(&form(Some(1), "ab")).unwrap();
+    document["back"] = json!(true);
+    engine.show(&document.to_string());
+    edit(&mut engine, json!({"insert": "c"}));
+    let answer = call(&mut engine, json!({"op": "ok"}));
+    assert_eq!(answer["held"], json!(true), "{answer}");
+    // The host's answer, drawn: OK goes on it, once.
+    document["revision"] = json!(2);
+    document["root"]["children"][0]["value"] = json!("abc");
+    document["root"]["children"][0]["caret"] = json!(3);
+    engine.show(&document.to_string());
+    assert_eq!(released(&mut engine), ok());
+    // Back is held too, and released with its outcome.
+    edit(&mut engine, json!({"insert": "d"}));
+    let answer = call(&mut engine, json!({"op": "back"}));
+    assert_eq!(answer["held"], json!(true), "{answer}");
+    document["revision"] = json!(3);
+    document["root"]["children"][0]["value"] = json!("abcd");
+    document["root"]["children"][0]["caret"] = json!(4);
+    engine.show(&document.to_string());
+    let answer = call(&mut engine, json!({"op": "shown"}));
+    assert_eq!(answer["event"], Value::Null);
+    assert_eq!(answer["outcome"], json!("cancel"), "{answer}");
+}
+
 /// A recomposition of the form's drawn value: `from`..`to` replaced by
 /// `text`, on revision 1.
 fn recompose(engine: &mut Engine, from: u32, to: u32, text: &str) -> Value {

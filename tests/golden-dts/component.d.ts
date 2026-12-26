@@ -34,6 +34,9 @@ export interface Labels {
     /** The accessible names of a pager's `<` and `>`. */
     previousPage: string;
     nextPage: string;
+    /** The OK and Back buttons (MUI-052), as manyui-core's `Labels`. */
+    ok: string;
+    back: string;
 }
 /** Default English labels; the host may replace any of them. */
 export declare const LABELS: Labels;
@@ -50,6 +53,15 @@ export interface Options {
      * `instruments.`, with the instrument's ID when it concerns one.
      */
     onError?: (refusal: Refusal) => void;
+    /**
+     * What the OK and Back buttons give that is no event (MUI-052): "confirm",
+     * OK on a screen without choices, to handle as the host's Enter, and
+     * "cancel", Back, to handle as its Escape. On a screen marked `"back":
+     * true`, Back is drawn only for a host that gives this, and so is OK on
+     * a screen marked `"ok": true` without choices: never a button that does
+     * nothing.
+     */
+    onOutcome?: (outcome: "confirm" | "cancel") => void;
     labels?: Partial<Labels>;
     /**
      * How a pointer opens a tile or a tree or table row: "double" (the

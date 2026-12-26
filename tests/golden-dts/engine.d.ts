@@ -89,7 +89,13 @@ export type Display = Record<string, unknown>;
  * The engine's answer. `held` is true for a request held while an edit is in
  * flight (MUI-048): its event, if any, comes with the answer to the `shown`
  * that releases it, once the host has answered every edit. `events` holds a
- * recomposition's edits, in order, for the host.
+ * recomposition's edits, in order, for the host. `outcome` is what OK or
+ * Back gives instead of an event (MUI-052): `confirm`, OK on a screen
+ * without choices, which the host handles as its Enter, or `cancel`, Back,
+ * which it handles as its Escape. `answers`, from `show` and from an Enter
+ * or OK that only confirmed it, is the choice Enter from a text entry and
+ * OK answer now, to mark (CA-01): never an action (CA-03), nor a choice a
+ * revision moved the target to until Enter or OK confirms it (KG-08d).
  */
 export type Answer = {
     ok: true;
@@ -99,6 +105,8 @@ export type Answer = {
     untrusted?: Untrusted;
     display?: Display;
     held?: boolean;
+    outcome?: "confirm" | "cancel";
+    answers?: string;
 } | {
     ok: false;
     error: Refusal;
@@ -153,6 +161,10 @@ export type Request = {
     op: "enter";
     widget: string;
 } | {
+    op: "ok";
+} | {
+    op: "back";
+} | {
     op: "shown";
 } | {
     op: "clear";
@@ -192,10 +204,11 @@ export declare class Engine {
     show(document: string | object): Answer;
     /**
      * A key, a pointer, a choice, a link followed, a filter's option, a
-     * pager's move, a text entry's edit, paste, press or Enter, `shown` after
-     * each draw, or `clear`.
+     * pager's move, a text entry's edit, paste, press or Enter, OK or Back,
+     * `shown` after each draw, or `clear`.
      * Answers `{ok: true, event, focus}`, where `event` is `manyui-intent/1`
-     * or null, or `{ok: false, error}`.
+     * or null, with `outcome` for OK or Back when it gives no event, or
+     * `{ok: false, error}`.
      */
     call(request: Request): Answer;
     /** Drop the engine and its document. Idempotent. */

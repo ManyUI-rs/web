@@ -1,0 +1,24 @@
+anywidget-instruments-industrial, built for manyui-web (MUI-056)
+
+index.js, index.css and contract.json are the front end and the trait
+contract of anywidget-instruments-industrial, which bundles the core
+library anywidget-instruments. They are not part of ManyUI-rs, and are
+not under its MIT licence: both libraries are under the BSD 3-Clause
+License, in LICENSE (anywidget-instruments-industrial) and
+LICENSE.anywidget-instruments (anywidget-instruments).
+
+Sources:
+  anywidget-instruments-industrial aea871f9e9fb7b33a368b49752ca15300edb28fc
+    https://github.com/AnywidgetInstruments/anywidget-instruments-industrial.git
+  anywidget-instruments 516d3967f186a5bbc03f54454e44656a8288a5be
+    https://github.com/AnywidgetInstruments/anywidget-instruments.git
+  trait contract version 0.1.0.dev0
+
+Built by ManyUI-rs/web scripts/build-instruments.sh with the library's own
+build (npm ci, npm run build, npm run check:reproducible): node
+v26.15.1, npm 11.21.3, esbuild 0.25.12 (the library's lock).
+index.js names a source map, index.js.map, which is not shipped.
+
+Safety: the widgets are a visualization for monitoring, teaching and
+prototyping. They are not a protection layer. See
+https://anywidgetinstruments.github.io/anywidget-instruments-industrial/safety/

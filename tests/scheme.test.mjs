@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
 // SPDX-License-Identifier: MIT
 
-// The component's light and dark schemes. In node, from ts/manyui-web.css:
-// the dark palette sets only properties the light one sets, so that a host
-// knows every name, and its pairs meet WCAG 2 AA (text 4.5:1, marks 3:1),
-// the instruments' --awi-* mapping too. In headless Chromium, under a
-// strict CSP, tests/browser/scheme.html with prefers-color-scheme emulated
-// light, then dark. The browser part needs the built page code and the
+// The component's schemes. In node, from ts/manyui-web.css: by default
+// ("inherit") the root sets no colour of its own and paints nothing, and
+// every fallback is the light palette's value, so that a page that sets
+// nothing looks as before schemes; the dark palette sets only properties
+// the light one sets, so that a host knows every name, and its pairs meet
+// WCAG 2 AA (text 4.5:1, marks 3:1), the instruments' --awi-* mapping too.
+// In headless Chromium, under a strict CSP, tests/browser/scheme.html with
+// prefers-color-scheme emulated light, then dark. The browser part needs the built page code and the
 // release .wasm:
 //   sh scripts/build-ts.sh
 //   cargo build --release --target wasm32-unknown-unknown
@@ -17,28 +19,50 @@ import { chrome, run, serve } from "./harness.mjs";
 
 const css = await readFile(new URL("../ts/manyui-web.css", import.meta.url), "utf8");
 
-/** The custom properties a rule sets, by name, its selector given whole. */
-function block(selector) {
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+
+/** A rule's declarations, as written, its selector given whole. */
+function body(selector) {
   const start = plain.indexOf(`\n${selector} {`);
   assert.ok(start >= 0, `no rule ${selector}`);
-  const body = plain.slice(plain.indexOf("{", start) + 1, plain.indexOf("}", start));
-  return new Map([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+  return plain.slice(plain.indexOf("{", start) + 1, plain.indexOf("}", start));
 }
 
-const light = block(".manyui");
+/** The custom properties a rule sets, by name. */
+function block(selector) {
+  return new Map([...body(selector).matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+}
+
+const base = block(".manyui");
+const light = block(".manyui[data-scheme]");
 const dark = block('.manyui[data-scheme="dark"]');
 const awiLight = block(".manyui .manyui-instrument-view .awi-root");
 const awiDark = block('.manyui[data-scheme="dark"] .manyui-instrument-view .awi-root');
 
-/** A property's colour in a scheme: `var()` followed, then `#rrggbb`. */
+/**
+ * A property's value where `scopes` set what they hold, as the cascade
+ * gives it: `var(--name)` and `var(--name, fallback)` followed, the
+ * fallback where no scope sets the name, then the colour.
+ */
 function resolve(value, ...scopes) {
-  for (let i = 0; i < 8; i++) {
-    const reference = value.match(/^var\((--[\w-]+)\)$/);
-    if (!reference) break;
-    const found = scopes.find((scope) => scope.has(reference[1]));
-    assert.ok(found, `${reference[1]} is not set`);
-    value = found.get(reference[1]);
+  for (let i = 0; i < 16; i++) {
+    if (!value.startsWith("var(") || !value.endsWith(")")) break;
+    const inner = value.slice(4, -1);
+    let depth = 0;
+    let comma = -1;
+    for (let at = 0; at < inner.length && comma < 0; at++) {
+      if (inner[at] === "(") depth++;
+      if (inner[at] === ")") depth--;
+      if (inner[at] === "," && depth === 0) comma = at;
+    }
+    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    const found = scopes.find((scope) => scope.has(name));
+    if (found) {
+      value = found.get(name);
+    } else {
+      assert.ok(comma >= 0, `${name} is not set and has no fallback`);
+      value = inner.slice(comma + 1).trim();
+    }
   }
   return value;
 }
@@ -60,6 +84,42 @@ function contrast(a, b) {
 const TEXT = 4.5;
 const MARK = 3;
 
+test("by default the root sets no colour and paints nothing", () => {
+  for (const name of base.keys()) {
+    assert.ok(name.startsWith("--manyui-resolved-"), `.manyui sets ${name}, which would hide an ancestor's`);
+  }
+  const declared = body(".manyui");
+  assert.doesNotMatch(declared, /(^|[;\s])(background|color-scheme)\s*:/, ".manyui paints or sets a color-scheme");
+  assert.match(declared, /(^|[;\s])color\s*:\s*inherit\s*;/, ".manyui takes the page's text colour");
+  assert.ok(body(".manyui[data-scheme]").includes("background: var(--manyui-background)"), "an explicit scheme paints");
+});
+
+test("the fallbacks are the light palette, as before schemes", () => {
+  // With nothing set by the page, each resolved tone is the light value.
+  for (const [name, value] of base) {
+    const own = name.replace("--manyui-resolved-", "--manyui-");
+    assert.ok(light.has(own), `${own} is not in the light palette`);
+    assert.equal(resolve(value, base), resolve(light.get(own), light), `${name} falls back to another colour than ${own}'s`);
+    // And under an explicit scheme, the scheme's.
+    assert.equal(resolve(value, dark, light, base), resolve(dark.get(own) ?? light.get(own), dark, light), `${name} in dark`);
+  }
+  // Every rule's fallback for a palette name is its light value.
+  let checked = 0;
+  for (const [, name, fallback] of plain.matchAll(/var\((--manyui-[\w-]+),\s*([^()]+?)\)/g)) {
+    if (!light.has(name)) continue;
+    assert.equal(fallback.trim(), light.get(name), `the fallback of ${name}`);
+    checked++;
+  }
+  assert.ok(checked >= 20, `only ${checked} fallbacks checked`);
+  // Outside the explicit palettes, the rules read the resolved tones,
+  // never a tone or range without a fallback, which a page that sets
+  // nothing would leave unset.
+  const rules = [".manyui[data-scheme]", '.manyui[data-scheme="dark"]'].reduce((text, selector) => text.replace(body(selector), ""), plain);
+  for (const [, name] of rules.matchAll(/var\((--manyui-(?:tone|range)-[\w-]+)\)/g)) {
+    assert.fail(`a rule reads ${name} without a fallback`);
+  }
+});
+
 test("the dark palette sets only names the light one sets", () => {
   for (const name of dark.keys()) assert.ok(light.has(name), `${name} is dark only`);
   assert.ok(dark.size >= 15, `only ${dark.size} properties in dark`);
@@ -69,7 +129,7 @@ test("the dark palette sets only names the light one sets", () => {
 });
 
 test("the dark palette meets WCAG AA", () => {
-  const colour = (name) => resolve(dark.get(name) ?? light.get(name), dark, light);
+  const colour = (name) => resolve(`var(${name})`, dark, light, base);
   const background = colour("--manyui-background");
   const frame = colour("--manyui-frame-fill");
   for (const name of ["--manyui-text", "--manyui-link", "--manyui-tone-warning", "--manyui-tone-critical"]) {
@@ -89,7 +149,7 @@ test("the dark palette meets WCAG AA", () => {
 });
 
 test("the light palette's marks are at least 3:1 on its background", () => {
-  const colour = (name) => resolve(light.get(name), light);
+  const colour = (name) => resolve(`var(${name})`, light, base);
   const background = colour("--manyui-background");
   assert.ok(contrast(colour("--manyui-text"), background) >= TEXT);
   for (const name of [
@@ -103,7 +163,7 @@ test("the light palette's marks are at least 3:1 on its background", () => {
 test("the instruments read well on dark", () => {
   // The library draws its text in --awi-fg, which is the text colour.
   assert.equal(awiLight.get("--awi-fg"), "currentColor");
-  const scopes = [awiDark, awiLight, dark, light];
+  const scopes = [awiDark, awiLight, dark, light, base];
   const colour = (name) => (name === "--awi-fg" ? resolve("var(--manyui-text)", dark, light) : resolve(`var(${name})`, ...scopes));
   const background = resolve("var(--manyui-background)", dark, light);
   const pairs = [

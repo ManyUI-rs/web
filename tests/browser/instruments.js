@@ -198,8 +198,9 @@ try {
   check("no fetch or write header in the model", !JSON.stringify(Object.getOwnPropertyNames(Object.getPrototypeOf(level))).match(/header|fetch|engine/i));
   const scheme = getComputedStyle($(".manyui"));
   const tone = (name) => scheme.getPropertyValue(name).trim();
-  check("the ranges' colours come from the scheme", tone("--manyui-range-normal") === "#4e79a7" && tone("--manyui-range-alarm") === "#e15759"
-    && tone("--manyui-range-warning") === "#a15c00", `${tone("--manyui-range-normal")} ${tone("--manyui-range-alarm")} ${tone("--manyui-range-warning")}`);
+  check("the ranges' colours come from the scheme", tone("--manyui-resolved-range-normal") === "#4e79a7" && tone("--manyui-resolved-range-alarm") === "#e15759"
+    && tone("--manyui-resolved-range-warning") === "#a15c00",
+    `${tone("--manyui-resolved-range-normal")} ${tone("--manyui-resolved-range-alarm")} ${tone("--manyui-resolved-range-warning")}`);
   check("ranges by role become the module's ranges", JSON.stringify(model("gauge")?.get("ranges")) === JSON.stringify([
     { from: 0, to: 8, color: "#4e79a7" }, { from: 8, to: 10, color: "#e15759" },
   ]), JSON.stringify(model("gauge")?.get("ranges")));
@@ -234,7 +235,7 @@ try {
   component.render(plant(4, [{ ...tank(2.5), traits: { value: 2.5, min: 0, max: 7, lo: 0.5, hi: 4.5 } }, gauge(4.2), led(true)]));
   check("off with a callback only removes it from every event", fired === 2);
 
-  // The scheme: the ranges' colours follow it, the drawings kept.
+  // An explicit scheme: the ranges' colours follow it, the drawings kept.
   const lightRanges = JSON.stringify([{ from: 0, to: 8, color: "#4e79a7" }, { from: 8, to: 10, color: "#e15759" }]);
   component.scheme("dark");
   check("dark: the ranges in the dark scheme's colours", JSON.stringify(model("gauge")?.get("ranges")) === JSON.stringify([
@@ -243,7 +244,8 @@ try {
   check("dark: the same drawings", log.renders === 3 && $$(".manyui-instrument-view").every((box, index) => box === views[index]));
   component.scheme("light");
   check("light again: its ranges", JSON.stringify(model("gauge")?.get("ranges")) === lightRanges, JSON.stringify(model("gauge")?.get("ranges")));
-  component.scheme("auto");
+  component.scheme("inherit");
+  check("inherit: the light palette's ranges, as before", JSON.stringify(model("gauge")?.get("ranges")) === lightRanges);
 
   // An instrument that leaves: its cleanups, its container.
   const pressure = view("gauge");
@@ -377,7 +379,7 @@ try {
     real.scheme("light");
     check("bundle: light again", await until(() => fills() === "rgb(78, 121, 167) rgb(225, 87, 89)") && awi("gauge", "--awi-face") === "#f9fafb",
       `${fills()} ${awi("gauge", "--awi-face")}`);
-    real.scheme("auto");
+    real.scheme("inherit");
     check("bundle: the text equivalent stays", JSON.stringify($$(".manyui-instrument").map((item) => item.textContent)) === JSON.stringify(TEXTS)
       && $$(".manyui-instrument").every((item) => item.classList.contains("manyui-hidden")));
     check("bundle: hidden from assistive technology", $$(".manyui-instrument-view").every((box) => box.inert && box.getAttribute("aria-hidden") === "true"));

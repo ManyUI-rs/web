@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // Runs in the page; writes `{passed, failed: [...], dark, drawn}` into
-// #result. The component's scheme: "auto" by default, following the page's
+// #result. The component's scheme: "inherit" by default, the page's
+// colours as custom properties on an ancestor and no background of its
+// own, as before schemes; "auto", following the page's
 // prefers-color-scheme (which tests/scheme.test.mjs emulates light, then
 // dark), "light" and "dark" as asked, the `scheme()` setter, the palette
 // drawn and its contrast (WCAG 2, AA), and the page's scheme followed as it
@@ -122,15 +124,52 @@ try {
     check(`${name}: text on the frame fill 4.5:1`, contrast(s.color, frame) >= 4.5, frame);
   }
 
-  // The default, "auto": the page's scheme.
+  // The default, "inherit": the page's colours, read from an ancestor's
+  // custom properties, else the light palette's; no data-scheme, no
+  // background, the page's text colour, as before schemes.
   const component = mount(host, { manyui });
   check("render", component.render(doc));
   await frames();
+  const caution = () => getComputedStyle($(".manyui-status-caution")).borderInlineStartColor;
+  const inherits = (when) => {
+    check(`${when}: no data-scheme`, root().getAttribute("data-scheme") === null, root().getAttribute("data-scheme"));
+    check(`${when}: no background of its own`, style().backgroundColor === "rgba(0, 0, 0, 0)", style().backgroundColor);
+    check(`${when}: the page's text colour`, style().color === getComputedStyle(host).color, `${style().color} ${getComputedStyle(host).color}`);
+    check(`${when}: no color-scheme of its own`, style().colorScheme === getComputedStyle(host).colorScheme, style().colorScheme);
+  };
+  inherits("inherit");
+  check("inherit: the light palette as fallback", caution() === "rgb(161, 92, 0)"
+    && tone("--manyui-resolved-range-normal") === "#4e79a7" && getComputedStyle($(".manyui-warning strong")).color === LIGHT.warning, caution());
+  // An ancestor's custom properties and text colour, as an app's own theme
+  // sets them, through the CSSOM.
+  host.style.setProperty("--manyui-tone-caution", "#123456");
+  host.style.setProperty("--manyui-tone-accent", "#0a0b0c");
+  host.style.setProperty("--manyui-frame-fill", "#202122");
+  host.style.setProperty("color", "rgb(1, 2, 3)");
+  check("inherit: an ancestor's tone", caution() === "rgb(18, 52, 86)", caution());
+  check("inherit: an ancestor's accent reaches the ranges", tone("--manyui-resolved-tone-accent") === "#0a0b0c"
+    && tone("--manyui-resolved-range-normal") === "#0a0b0c", tone("--manyui-resolved-range-normal"));
+  check("inherit: an ancestor's other colours", colour("--manyui-frame-fill") === "rgb(32, 33, 34)", colour("--manyui-frame-fill"));
+  check("inherit: an ancestor's text colour", style().color === "rgb(1, 2, 3)", style().color);
+  inherits("inherit, the page themed");
+  // An explicit scheme is the component's own: the ancestor's are not read.
+  component.scheme("light");
+  check("light: the ancestor's tone is not read", caution() === "rgb(161, 92, 0)" && style().color === LIGHT.text, caution());
+  component.scheme("inherit");
+  check("inherit again: the ancestor's tone", caution() === "rgb(18, 52, 86)", caution());
+  inherits("inherit again");
+  for (const name of ["--manyui-tone-caution", "--manyui-tone-accent", "--manyui-frame-fill", "color"]) {
+    host.style.removeProperty(name);
+  }
+
+  // "auto": the page's scheme.
+  component.scheme("auto");
   results.drawn = root().dataset.scheme;
   check("auto follows the page", root().dataset.scheme === (media.matches ? "dark" : "light"), root().dataset.scheme);
   drawn(media.matches ? "dark" : "light", media.matches ? DARK : LIGHT, { aa: media.matches });
 
-  // The setter: dark, light, then auto again; the document stays drawn.
+  // The setter: dark, light, auto and inherit again; the document stays
+  // drawn.
   const table = $(".manyui-table");
   component.scheme("dark");
   drawn("dark", DARK, { aa: true });
@@ -139,6 +178,8 @@ try {
   drawn("light", LIGHT, { aa: false });
   component.scheme("auto");
   check("back to auto", root().dataset.scheme === (media.matches ? "dark" : "light"));
+  component.scheme("inherit");
+  inherits("back to inherit");
   const refuses = (value) => {
     try {
       component.scheme(value);
@@ -161,7 +202,7 @@ try {
       return host.children.length === 0;
     }
   };
-  check("an unknown scheme option throws", throws("sepia") && throws(""));
+  check("an unknown scheme option throws", throws("sepia") && throws("") && throws("Auto"));
   const dark = mount(host, { manyui, scheme: "dark" });
   check("the option: dark before any document", root()?.dataset.scheme === "dark");
   dark.render(doc);
@@ -184,7 +225,10 @@ try {
   };
   window.matchMedia = () => fake;
   try {
-    const auto = mount(host, { manyui });
+    const inherit = mount(host, { manyui });
+    check("inherit does not listen", listening === 0, String(listening));
+    inherit.unmount();
+    const auto = mount(host, { manyui, scheme: "auto" });
     auto.render(doc);
     check("auto: light while the page is", root().dataset.scheme === "light" && listening === 1, String(listening));
     fake.matches = true;
@@ -195,6 +239,8 @@ try {
     check("auto: light again", root().dataset.scheme === "light");
     auto.scheme("dark");
     check("no listener but for auto", listening === 0, String(listening));
+    auto.scheme("inherit");
+    check("nor for inherit", listening === 0 && root().getAttribute("data-scheme") === null, String(listening));
     fake.matches = true;
     fake.dispatchEvent(new Event("change"));
     auto.scheme("auto");

@@ -404,7 +404,10 @@ class MountedComponent implements Component {
   #draws = 0;
   /** The revision of the document drawn: edits are made on it. */
   #drawnRevision: number | undefined;
-  /** The choice that OK and Enter answer on the screen drawn (MUI-052). */
+  /**
+   * The choice that OK and Enter from a text entry answer now, as the engine
+   * says (CA-01, CA-03, KG-08d): marked, and describing OK.
+   */
   #answers: string | null = null;
   #lastSize = "";
   /** What the drawing depends on in the last size: width, ratio, tiles. */
@@ -530,6 +533,7 @@ class MountedComponent implements Component {
       this.#document = null;
       this.#focus = {};
       this.#untrusted = {};
+      this.#answers = null;
       this.#pending = null;
       this.#composing = false;
       this.#deferred = false;
@@ -543,6 +547,7 @@ class MountedComponent implements Component {
     const shown: unknown = answer.display ?? JSON.parse(text);
     this.#document = shown as DrawnDocument;
     this.#focus = answer.focus;
+    this.#answers = answer.answers ?? null;
     this.#untrusted = answer.untrusted ?? {};
     this.#pending = null;
     this.#draw();
@@ -688,6 +693,12 @@ class MountedComponent implements Component {
     if (answer.outcome) {
       this.#options.onOutcome?.(answer.outcome);
     }
+    // Enter or OK confirmed a target a revision moved (KG-08d): it is
+    // marked now, and the next one acts on it.
+    if (answer.answers !== undefined && answer.answers !== this.#answers) {
+      this.#answers = answer.answers;
+      this.#mark();
+    }
     return answer;
   }
 
@@ -747,7 +758,6 @@ class MountedComponent implements Component {
     this.#carets.clear();
     this.#instruments?.begin();
     const chrome = this.#chrome(doc);
-    this.#answers = chrome.answers;
     const body = document.createElement("div");
     body.className = "manyui-body";
     body.append(this.#widget(doc.root));
@@ -815,12 +825,13 @@ class MountedComponent implements Component {
   /**
    * The OK and Back buttons of `doc` (MUI-052), as manyui-raster draws them:
    * OK on a screen marked `"ok": true` that has no action of its own
-   * (MUI-051), doing what Enter does, the first enabled choice of the body,
-   * which `answers` names; Back on a screen marked `"back": true`, doing
-   * what Escape does. A button whose outcome no host hears is not drawn:
-   * Back, and OK without choices, need `onOutcome`.
+   * (MUI-051), doing what Enter does, on the engine's target, or the
+   * `confirm` outcome without choices; Back on a screen marked
+   * `"back": true`, doing what Escape does. A button whose outcome no host
+   * hears is not drawn: Back, and OK without choices, need `onOutcome`.
+   * `enabled` says whether any choice is enabled, for OK to act on.
    */
-  #chrome(doc: DrawnDocument): { ok: boolean; back: boolean; choices: boolean; answers: string | null } {
+  #chrome(doc: DrawnDocument): { ok: boolean; back: boolean; choices: boolean; enabled: boolean } {
     const listens = this.#options.onOutcome !== undefined;
     const choices: { id: string; enabled: boolean }[] = [];
     const walk = (widget: Widget): void => {
@@ -832,12 +843,34 @@ class MountedComponent implements Component {
     };
     walk(doc.root);
     const ok = doc.ok === true && (doc.actions ?? []).length === 0 && (choices.length > 0 || listens);
-    const answers = ok ? (choices.find((choice) => choice.enabled)?.id ?? null) : null;
-    return { ok, back: doc.back === true && listens, choices: choices.length > 0, answers };
+    const enabled = choices.some((choice) => choice.enabled);
+    return { ok, back: doc.back === true && listens, choices: choices.length > 0, enabled };
+  }
+
+  /**
+   * Mark the choice OK and Enter answer, and describe OK by it, in place:
+   * the engine's `answers`, which follows the one rule it acts by (CA-01).
+   */
+  #mark(): void {
+    for (const choice of this.#root.querySelectorAll<HTMLButtonElement>("button.manyui-choice")) {
+      if (choice.dataset.choice === this.#answers) {
+        choice.id = `${this.#id}-${choice.dataset.choice}-choice`;
+        choice.setAttribute("aria-current", "true");
+      } else {
+        choice.removeAttribute("id");
+        choice.removeAttribute("aria-current");
+      }
+    }
+    const ok = this.#root.querySelector<HTMLButtonElement>('.manyui-buttons [data-part="ok"]');
+    if (ok && this.#answers !== null) {
+      ok.setAttribute("aria-describedby", `${this.#id}-${this.#answers}-choice`);
+    } else {
+      ok?.removeAttribute("aria-describedby");
+    }
   }
 
   /** Back then OK, at the end of the screen, or null when neither is drawn. */
-  #buttons(chrome: { ok: boolean; back: boolean; choices: boolean; answers: string | null }): HTMLDivElement | null {
+  #buttons(chrome: { ok: boolean; back: boolean; choices: boolean; enabled: boolean }): HTMLDivElement | null {
     if (!chrome.ok && !chrome.back) {
       return null;
     }
@@ -857,9 +890,9 @@ class MountedComponent implements Component {
     }
     if (chrome.ok) {
       const ok = button("ok", this.#labels.ok);
-      if (chrome.answers !== null) {
-        ok.setAttribute("aria-describedby", `${this.#id}-${chrome.answers}-choice`);
-      } else if (chrome.choices) {
+      if (this.#answers !== null) {
+        ok.setAttribute("aria-describedby", `${this.#id}-${this.#answers}-choice`);
+      } else if (chrome.choices && !chrome.enabled) {
         // Every choice disabled: OK has nothing to answer.
         ok.disabled = true;
       }
@@ -940,9 +973,10 @@ class MountedComponent implements Component {
         button.dataset.choice = widget.id;
         if (widget.id === this.#answers) {
           // The choice OK and Enter answer, as manyui-raster's radio dot
-          // marks its cursor (MUI-051, CA-01): drawn with a dot and bold,
-          // never colour alone (MUI-030), and current for assistive
-          // technology; OK is described by it.
+          // marks its cursor, by the engine's one rule (CA-01, CA-03,
+          // KG-08d): drawn with a dot and bold, never colour alone
+          // (MUI-030), and current for assistive technology; OK is
+          // described by it.
           button.id = `${this.#id}-${widget.id}-choice`;
           button.setAttribute("aria-current", "true");
         }

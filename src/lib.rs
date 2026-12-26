@@ -76,6 +76,15 @@ pub struct Engine {
     edits_in_flight: u32,
     /// The one request held while an edit is in flight.
     held: Option<Request>,
+    /// The choice Enter from a text entry and OK act on, as `manyui-raster`'s
+    /// list cursor without its keys: the first enabled choice of a screen,
+    /// kept by ID across its revisions while it is enabled (MUI-052).
+    target: Option<String>,
+    /// A revision moved `target` to another choice by itself (the one it
+    /// was on became unavailable or was removed, or there was none), and no
+    /// Enter or OK has confirmed it since: the next one only confirms it,
+    /// and it is not marked until then (KG-08d).
+    moved: bool,
 }
 
 /// A request from the page, other than a document.
@@ -142,12 +151,15 @@ enum Request {
     },
     /// Enter in a text entry: the screen's Enter (MUI-052), only on a
     /// document that says Enter answers it (`"ok": true`). It selects the
-    /// first enabled choice, where the TUI's choice focus starts.
+    /// target, the first enabled choice, where the TUI's choice focus
+    /// starts, kept by ID across revisions; never an action, which acts
+    /// only by itself (CA-03); and only confirms a target a revision moved
+    /// (KG-08d).
     Enter { widget: String },
     /// The OK button, which the page draws on a screen marked `"ok": true`
     /// that has no action of its own (MUI-051, MUI-052): it does what Enter
-    /// does, the first enabled choice, or, on a screen without choices, the
-    /// `confirm` outcome, which the host handles as its Enter.
+    /// does, on the target, or, on a screen without choices, the `confirm`
+    /// outcome, which the host handles as its Enter.
     #[serde(rename = "ok")]
     OkButton,
     /// The Back button, which the page draws on a screen marked
@@ -281,6 +293,60 @@ fn chosen(document: &Document, choice: String) -> Result<Event, Value> {
         Ok(_) => Ok(Event::Choice(select)),
         Err(_) => Err(refused("no-choice")),
     }
+}
+
+/// The first enabled choice of `document`, where a screen's target starts.
+fn first_enabled(document: &Document) -> Option<String> {
+    document
+        .choice_screen()
+        .choices
+        .into_iter()
+        .find(|choice| choice.enabled)
+        .map(|choice| choice.id)
+}
+
+/// Whether `id` is an enabled choice of `document`.
+fn enabled_choice(document: &Document, id: &str) -> bool {
+    document
+        .choice_screen()
+        .choices
+        .iter()
+        .any(|choice| choice.enabled && choice.id == id)
+}
+
+/// What Enter from a text entry, or OK, does with `target`: choose it,
+/// `Ok(Some(event))`; or, when a revision moved it there by itself
+/// (`moved`), only confirm it, which clears `moved`, `Ok(None)` (KG-08d).
+/// An action is never taken: it acts only from its own button (CA-03).
+fn pick(document: &Document, target: String, moved: &mut bool) -> Result<Option<Event>, Value> {
+    if document.is_action(&target) {
+        return Err(refused("action"));
+    }
+    if std::mem::take(moved) {
+        return Ok(None);
+    }
+    chosen(document, target).map(Some)
+}
+
+/// The choice the page marks as the one OK and Enter answer (CA-01): the
+/// target, when Enter from a text entry or OK would take it now, by the
+/// same rule as [`pick`]: on a screen marked `"ok": true`, where OK is
+/// drawn (no action of its own) or an enabled text entry gives Enter, a
+/// target that is no action and that no revision moved unconfirmed.
+fn answers(document: &Document, target: Option<&str>, moved: bool) -> Option<String> {
+    let target = target?;
+    let reached = document.actions().is_empty() || has_enabled_entry(document);
+    (document.has_ok() && reached && !moved && !document.is_action(target))
+        .then(|| target.to_owned())
+}
+
+/// Whether `document` holds an enabled text entry, in the body or the footer.
+fn has_enabled_entry(document: &Document) -> bool {
+    document
+        .entries()
+        .into_iter()
+        .chain(document.footer_entries())
+        .any(|entry| matches!(entry.widget, Widget::TextEntry { enabled: true, .. }))
 }
 
 /// The text entry `id` of the document shown, in the body or the footer.
@@ -723,6 +789,19 @@ impl Engine {
                     });
                 }
                 self.focus = focus;
+                // The target is kept by ID while it is enabled, else the
+                // first enabled choice: the revision, not the person, put it
+                // on another choice, which the next Enter or OK only
+                // confirms (KG-08d), as manyui-raster's cursor.
+                let before = self.target.take();
+                let kept = before
+                    .as_deref()
+                    .filter(|id| enabled_choice(&document, id))
+                    .map(str::to_owned);
+                self.target = kept.or_else(|| first_enabled(&document));
+                if self.target != before {
+                    self.moved = self.target.is_some();
+                }
             }
             // Another screen: nothing is in flight on it, and a held request
             // is dropped, since its screen is gone (MUI-048).
@@ -733,10 +812,13 @@ impl Engine {
                     .into_iter()
                     .map(|widget| fresh(&document, widget))
                     .collect();
+                self.target = first_enabled(&document);
+                self.moved = false;
             }
         }
         let untrusted = untrusted_json(&document);
         let display = display_json(&document, json);
+        let answers = answers(&document, self.target.as_deref(), self.moved);
         self.document = Some(document);
         let mut answer = json!({ "ok": true, "focus": self.focus_json() });
         if let Some(untrusted) = untrusted {
@@ -744,6 +826,9 @@ impl Engine {
         }
         if let Some(display) = display {
             answer["display"] = display;
+        }
+        if let Some(answers) = answers {
+            answer["answers"] = json!(answers);
         }
         answer
     }
@@ -798,6 +883,8 @@ impl Engine {
         };
         // What OK or Back gives the host instead of an event (MUI-052).
         let mut outcome: Option<&str> = None;
+        // Enter or OK only confirmed a target a revision moved (KG-08d).
+        let mut confirmed = false;
         let event = match request {
             Request::Clear | Request::Shown | Request::Recompose { .. } => {
                 unreachable!("handled above")
@@ -898,16 +985,15 @@ impl Engine {
                 if !document.has_ok() {
                     return refused("no-ok");
                 }
-                let first = document
-                    .choice_screen()
-                    .choices
-                    .into_iter()
-                    .find(|choice| choice.enabled);
-                let Some(first) = first else {
+                let Some(target) = self.target.clone() else {
                     return refused("no-choice");
                 };
-                match chosen(document, first.id) {
-                    Ok(event) => Some(event),
+                match pick(document, target, &mut self.moved) {
+                    Ok(Some(event)) => Some(event),
+                    Ok(None) => {
+                        confirmed = true;
+                        None
+                    }
                     Err(answer) => return answer,
                 }
             }
@@ -917,16 +1003,19 @@ impl Engine {
                 if !document.has_ok() || !document.actions().is_empty() {
                     return refused("no-ok");
                 }
-                let choices = document.choice_screen().choices;
-                if choices.is_empty() {
+                if document.choice_screen().choices.is_empty() {
                     outcome = Some("confirm");
                     None
                 } else {
-                    let Some(first) = choices.into_iter().find(|choice| choice.enabled) else {
+                    let Some(target) = self.target.clone() else {
                         return refused("no-choice");
                     };
-                    match chosen(document, first.id) {
-                        Ok(event) => Some(event),
+                    match pick(document, target, &mut self.moved) {
+                        Ok(Some(event)) => Some(event),
+                        Ok(None) => {
+                            confirmed = true;
+                            None
+                        }
                         Err(answer) => return answer,
                     }
                 }
@@ -956,6 +1045,13 @@ impl Engine {
         });
         if let Some(outcome) = outcome {
             answer["outcome"] = json!(outcome);
+        }
+        // Confirmed: the page marks the target now (CA-01).
+        let marked = confirmed
+            .then(|| answers(document, self.target.as_deref(), self.moved))
+            .flatten();
+        if let Some(answers) = marked {
+            answer["answers"] = json!(answers);
         }
         answer
     }
@@ -1052,6 +1148,8 @@ impl Engine {
         self.focus.clear();
         self.edits_in_flight = 0;
         self.held = None;
+        self.target = None;
+        self.moved = false;
     }
 
     /// The focused row or selected tile of each collection, by widget ID.

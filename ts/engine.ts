@@ -85,7 +85,10 @@ export type Display = Record<string, unknown>;
  * recomposition's edits, in order, for the host. `outcome` is what OK or
  * Back gives instead of an event (MUI-052): `confirm`, OK on a screen
  * without choices, which the host handles as its Enter, or `cancel`, Back,
- * which it handles as its Escape.
+ * which it handles as its Escape. `answers`, from `show` and from an Enter
+ * or OK that only confirmed it, is the choice Enter from a text entry and
+ * OK answer now, to mark (CA-01): never an action (CA-03), nor a choice a
+ * revision moved the target to until Enter or OK confirms it (KG-08d).
  */
 export type Answer =
   | {
@@ -97,6 +100,7 @@ export type Answer =
       display?: Display;
       held?: boolean;
       outcome?: "confirm" | "cancel";
+      answers?: string;
     }
   | { ok: false; error: Refusal };
 

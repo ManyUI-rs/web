@@ -397,13 +397,23 @@ try {
   backButton.click();
   check("Back is the host's Escape, no event", JSON.stringify(outcomes) === '["cancel"]' && chosen.length === 1,
     JSON.stringify(outcomes));
-  // A first choice disabled is skipped, as Enter skips it.
+  // A revision that disables the choice OK answers moves the target by
+  // itself (KG-08d): nothing is marked, the next OK only confirms where it
+  // went and marks it, and the one after chooses it.
   const skipped = language();
   skipped.root.children[1].enabled = false;
   check("skipped render", question.render(skipped));
-  check("the first enabled choice is marked", $('[aria-current="true"]')?.dataset.choice === "english");
+  check("a target a revision moved is not marked",
+    !$('[aria-current="true"]') && !$('[data-part="ok"]')?.hasAttribute("aria-describedby"));
+  const unconfirmed = chosen.length;
   $('[data-part="ok"]').click();
-  check("and OK chooses it", chosen.at(-1)?.choice === "english", JSON.stringify(chosen.at(-1)));
+  check("the next OK only confirms it, and marks it", chosen.length === unconfirmed
+    && $('[aria-current="true"]')?.dataset.choice === "english"
+    && $('[data-part="ok"]').getAttribute("aria-describedby") === $('[data-choice="english"]').id,
+    JSON.stringify(chosen.slice(unconfirmed)));
+  $('[data-part="ok"]').click();
+  check("and the one after chooses it", chosen.length === unconfirmed + 1 && chosen.at(-1)?.choice === "english",
+    JSON.stringify(chosen.at(-1)));
   // A screen with an action of its own has no OK, and nothing is marked.
   check("actions render", question.render(language({ actions: ["english"] })), JSON.stringify(errors.at(-1)));
   check("no OK beside an action", drawnParts() === '["back"]' && !$("[aria-current]"), drawnParts());
@@ -425,6 +435,41 @@ try {
   check("deaf notice render", deaf.render(notice));
   check("without onOutcome, no OK without choices", !$(".manyui-buttons"));
   deaf.unmount();
+
+  // CA-03: Enter from a text entry takes the option it answers, never an
+  // action, which acts only by itself; and an action has no mark.
+  const picked = [];
+  const saver = mount(host, { manyui, onIntent: (event) => picked.push(event), onError: (error) => errors.push(error) });
+  const saving = (plain) => ({
+    version: "manyui-document/1", screen_id: plain ? "save-1" : "save-2", title: "Host", ok: true, actions: ["save"],
+    root: {
+      type: "group", id: "g", label: "",
+      children: [
+        { type: "text_entry", id: "name", label: "Host name", value: "n1", caret: 2, max_length: 63, enabled: true },
+        { type: "choice", id: "plain", label: "Plain", enabled: plain },
+        { type: "choice", id: "save", label: "Save", enabled: true },
+      ],
+    },
+  });
+  check("an option and an action render", saver.render(saving(true)), JSON.stringify(errors.at(-1)));
+  await frames();
+  check("no OK beside the action, the option marked",
+    !$('[data-part="ok"]') && $('[aria-current="true"]')?.dataset.choice === "plain");
+  named().focus();
+  press("Enter");
+  check("Enter from the entry takes the option", picked.at(-1)?.type === "choice" && picked.at(-1).choice === "plain",
+    JSON.stringify(picked));
+  check("only an action enabled renders", saver.render(saving(false)), JSON.stringify(errors.at(-1)));
+  await frames();
+  named().focus();
+  const taken = picked.length;
+  press("Enter");
+  await frames();
+  check("Enter from the entry never takes the action, which is not marked",
+    picked.length === taken && !$("[aria-current]"), JSON.stringify(picked.at(-1)));
+  $('[data-choice="save"]').click();
+  check("the action acts by itself", picked.at(-1)?.choice === "save", JSON.stringify(picked.at(-1)));
+  saver.unmount();
 
   // Unicode text in both directions (MUI-057): each text in its own
   // isolate, controls as manyui-core escapes them.

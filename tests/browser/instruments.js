@@ -121,6 +121,12 @@ const thermometer = {
 const meter = {
   type: "instrument", id: "flow", kind: "meter", name: "Flow", text: "3 m³/h", traits: { value: 3, min: 0, max: 10 },
 };
+const STACK_LABELS = ["Stopped or aborted", "Held or suspended", "Execute", "Reset needed", "Idle"];
+const stackLight = (value) => ({
+  type: "instrument", id: "lamp", kind: "stacklight", name: "Stack light",
+  text: value[0] === "on" ? "Red on (Stopped or aborted)" : "Green on (Execute)",
+  traits: { tiers: ["red", "amber", "green", "blue", "white"], labels: STACK_LABELS, value },
+});
 const TEXTS = ["Level: 1.2 m (low 0.5 m, high 4.5 m)", "Inlet pressure: 4.2 bar, normal", "Pump: running"];
 
 const fake = {
@@ -212,18 +218,23 @@ try {
     $$(".manyui-instrument-view").every((box) => box.inert && box.getAttribute("aria-hidden") === "true"));
 
   // A revision: the model's traits change and fire their events; the
-  // drawing is kept.
+  // model and the container are kept, and an instrument whose traits
+  // changed is rendered again in its container, its former render cleaned
+  // up, so that the drawing never lags its text.
   const views = $$(".manyui-instrument-view");
   check("a revision", component.render(plant(2, [tank(2.5), gauge(4.2), led(true)])));
   check("its value reaches the model", level?.get("value") === 2.5);
   check("change:value fires with the model and the value", JSON.stringify(log.changes) === '[["tank",2.5]]', JSON.stringify(log.changes));
-  check("no new render", log.renders === 3 && $$(".manyui-instrument-view").every((box, index) => box === views[index]));
+  check("the instrument that changed rendered again, on the same model, in the same container",
+    log.renders === 4 && log.cleanups === 1 && log.initializes === 3 && log.models[3] === level
+    && $$(".manyui-instrument-view").every((box, index) => box === views[index]), JSON.stringify(log));
+  check("its former drawing removed", $$("svg.fake-afm", view("tank")).length === 1 && $$(".fake-value", view("tank")).length === 1);
   check("the module draws the new value", $(".fake-value", view("tank"))?.textContent === "2.5");
   check("the text equivalent follows", $$(".manyui-instrument")[0]?.textContent === "Level: 2.5 m (low 0.5 m, high 4.5 m)");
   const changes = log.changes.length;
   host.style.width = "500px";
   await frames(4);
-  check("a redraw without a revision changes nothing", log.changes.length === changes && log.renders === 3);
+  check("a redraw without a revision changes nothing", log.changes.length === changes && log.renders === 4);
   host.style.width = "";
   await frames(4);
   let fired = 0;
@@ -238,7 +249,7 @@ try {
   // An instrument that leaves: its cleanups, its container.
   const pressure = view("gauge");
   check("an instrument leaves", component.render(plant(5, [tank(2.5), led(true)])));
-  check("its cleanups run", log.cleanups === 1 && log.initCleanups === 1, JSON.stringify(log));
+  check("its cleanups run", log.renders - log.cleanups === 2 && log.initCleanups === 1, JSON.stringify(log));
   check("its container is removed", pressure !== null && !pressure.isConnected && $$(".manyui-instrument-view").length === 2);
   check("its timer and listener are stopped", log.timers === 2);
   check("the others are kept", views[0]?.isConnected && views[2]?.isConnected);
@@ -426,11 +437,13 @@ try {
     // The library checks _heartbeat every second: with 0, never stale.
     await sleep(1500);
     check("bundle: never stale", !$(".awi-stale") && $$(".awi-stale-badge").every((badge) => badge.hidden));
-    // A revision: the same drawing, the new value.
+    // A revision: the same container, drawn anew with the new value.
     const tankRoot = root("tank");
+    const tankView = view("tank");
     check("bundle: a revision", real.render(plant(2, [tank(3.4), gauge(4.2), led(false)])));
     await frames(5);
-    check("bundle: the same drawing", root("tank") === tankRoot);
+    check("bundle: the same container, drawn anew", view("tank") === tankView && root("tank") !== null && root("tank") !== tankRoot
+      && !tankRoot?.isConnected && $$(".awi-root", tankView).length === 1);
     check("bundle: the new value drawn", $(".awi-value", view("tank"))?.textContent.includes("3.4"), $(".awi-value", view("tank"))?.textContent);
     check("bundle: the LED off", root("led") && !root("led").classList.contains("awi-on"), root("led")?.className);
     // The gauge leaves: its timer and observer go with it.
@@ -441,6 +454,37 @@ try {
     check("bundle: its container is removed", gaugeView !== null && !gaugeView.isConnected && !view("gauge"));
     check("bundle: its timer stops", live.intervals.size === timers - 1, `${timers} ${live.intervals.size}`);
     check("bundle: its observer stops", live.observers.size === observers - 1, `${observers} ${live.observers.size}`);
+    // A stack light: its rows follow each revision within a frame or two,
+    // in the viewport and out of it, where the library's core view leaves
+    // a change undrawn until it is seen again; and no row is cut.
+    const states = (value) => value.map((state, index) => `${{ off: "\u25cb", on: "\u25cf", blink: "\u25d0" }[state]} ${STACK_LABELS[index]}: ${state.toUpperCase()}`);
+    const rows = () => $$("text.awi-stack-text", view("stacklight")).map((text) => text.textContent);
+    const drawnRows = (value) => JSON.stringify(rows()) === JSON.stringify(states(value));
+    const aborted = ["on", "off", "off", "off", "off"];
+    const execute = ["off", "off", "on", "off", "off"];
+    check("bundle: a stack light", real.render(plant(4, [tank(3.4), led(false), stackLight(aborted)])));
+    check("bundle: its rows drawn", await until(() => drawnRows(aborted)), JSON.stringify(rows()));
+    const cut = () => {
+      const box = view("stacklight").getBoundingClientRect();
+      return $$("text.awi-stack-text", view("stacklight")).filter((text) => text.getBoundingClientRect().right > box.right + 0.5).map((text) => text.textContent);
+    };
+    check("bundle: no row cut", rows().length === 5 && cut().length === 0, JSON.stringify(cut()));
+    const width = () => Number.parseFloat($(".awi-body", view("stacklight"))?.style.width ?? "0");
+    check("bundle: wider than the library's 120 px", width() > 120, String(width()));
+    check("bundle: in the viewport, the new rows within two frames", real.render(plant(5, [tank(3.4), led(false), stackLight(execute)]))
+      && await frames(2).then(() => drawnRows(execute)), JSON.stringify(rows()));
+    // Out of the viewport: its IntersectionObserver has said so.
+    host.style.marginTop = "300vh";
+    await frames(4);
+    await sleep(50);
+    check("bundle: out of the viewport", view("stacklight").getBoundingClientRect().top > innerHeight);
+    check("bundle: out of the viewport, the new rows within two frames", real.render(plant(6, [tank(3.4), led(false), stackLight(aborted)]))
+      && await frames(2).then(() => drawnRows(aborted)), JSON.stringify(rows()));
+    check("bundle: and back", real.render(plant(7, [tank(3.4), led(false), stackLight(execute)]))
+      && await frames(2).then(() => drawnRows(execute)), JSON.stringify(rows()));
+    host.style.marginTop = "";
+    await frames(4);
+    check("bundle: seen again, the same rows", drawnRows(execute), JSON.stringify(rows()));
     real.unmount();
     check("bundle: unmount removes everything", host.children.length === 0);
     check("bundle: nothing left running", snapshot() === start, `${start} ${snapshot()}`);

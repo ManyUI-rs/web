@@ -234,6 +234,17 @@ try {
   component.render(plant(4, [{ ...tank(2.5), traits: { value: 2.5, min: 0, max: 7, lo: 0.5, hi: 4.5 } }, gauge(4.2), led(true)]));
   check("off with a callback only removes it from every event", fired === 2);
 
+  // The scheme: the ranges' colours follow it, the drawings kept.
+  const lightRanges = JSON.stringify([{ from: 0, to: 8, color: "#4e79a7" }, { from: 8, to: 10, color: "#e15759" }]);
+  component.scheme("dark");
+  check("dark: the ranges in the dark scheme's colours", JSON.stringify(model("gauge")?.get("ranges")) === JSON.stringify([
+    { from: 0, to: 8, color: "#6eaaf0" }, { from: 8, to: 10, color: "#f47a7a" },
+  ]), JSON.stringify(model("gauge")?.get("ranges")));
+  check("dark: the same drawings", log.renders === 3 && $$(".manyui-instrument-view").every((box, index) => box === views[index]));
+  component.scheme("light");
+  check("light again: its ranges", JSON.stringify(model("gauge")?.get("ranges")) === lightRanges, JSON.stringify(model("gauge")?.get("ranges")));
+  component.scheme("auto");
+
   // An instrument that leaves: its cleanups, its container.
   const pressure = view("gauge");
   check("an instrument leaves", component.render(plant(5, [tank(2.5), led(true)])));
@@ -354,6 +365,19 @@ try {
     const ranges = $$("path.awi-range", view("gauge"));
     check("bundle: a gauge's ranges in the scheme's colours", ranges.length === 2 && getComputedStyle(ranges[0]).fill === "rgb(78, 121, 167)"
       && getComputedStyle(ranges[1]).fill === "rgb(225, 87, 89)", ranges.map((path) => getComputedStyle(path).fill).join(" "));
+    // Dark: the library's faces and plots become the scheme's, and the
+    // ranges follow.
+    real.scheme("dark");
+    const fills = () => $$("path.awi-range", view("gauge")).map((path) => getComputedStyle(path).fill).join(" ");
+    check("bundle: dark reaches --awi-*", awi("gauge", "--awi-face") === "#24272b" && awi("gauge", "--awi-accent") === "#6eaaf0"
+      && awi("tank", "--awi-alarm-hi") === "#f0aa3c", `${awi("gauge", "--awi-face")} ${awi("gauge", "--awi-accent")} ${awi("tank", "--awi-alarm-hi")}`);
+    check("bundle: dark text on the face", root("gauge") && getComputedStyle(root("gauge")).color === "rgb(236, 238, 241)",
+      root("gauge") && getComputedStyle(root("gauge")).color);
+    check("bundle: a gauge's ranges in the dark colours", await until(() => fills() === "rgb(110, 170, 240) rgb(244, 122, 122)"), fills());
+    real.scheme("light");
+    check("bundle: light again", await until(() => fills() === "rgb(78, 121, 167) rgb(225, 87, 89)") && awi("gauge", "--awi-face") === "#f9fafb",
+      `${fills()} ${awi("gauge", "--awi-face")}`);
+    real.scheme("auto");
     check("bundle: the text equivalent stays", JSON.stringify($$(".manyui-instrument").map((item) => item.textContent)) === JSON.stringify(TEXTS)
       && $$(".manyui-instrument").every((item) => item.classList.contains("manyui-hidden")));
     check("bundle: hidden from assistive technology", $$(".manyui-instrument-view").every((box) => box.inert && box.getAttribute("aria-hidden") === "true"));

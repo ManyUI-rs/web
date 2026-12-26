@@ -64,9 +64,11 @@ export function serve(api = null, fallback = {}) {
 /**
  * Open `url` in a headless browser and poll `expression` until done. With
  * `accessibility`, gives `{value, tree}`: the value and the page's full
- * accessibility tree, as Chromium computes it, once the page is done.
+ * accessibility tree, as Chromium computes it, once the page is done. With
+ * `colorScheme` ("light" or "dark"), the page's `prefers-color-scheme` is
+ * emulated as that.
  */
-export async function run(binary, url, expression, { accessibility = false } = {}) {
+export async function run(binary, url, expression, { accessibility = false, colorScheme = null } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "manyui-web-"));
   const browser = spawn(binary, ["--headless", "--no-sandbox", "--disable-gpu", "--window-size=800,900",
     "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
@@ -102,6 +104,9 @@ export async function run(binary, url, expression, { accessibility = false } = {
     // A headless page has no window focus, so it fires no focus events: as
     // if focused, so that the checks see what a person's browser does.
     await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    if (colorScheme) {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: colorScheme }] });
+    }
     await send("Page.navigate", { url });
     try {
       for (let i = 0; i < 300; i++) {

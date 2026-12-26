@@ -82,6 +82,13 @@ export interface Options {
      * by default: instruments are drawn as their text equivalent.
      */
     instruments?: Instruments;
+    /**
+     * The colours: "light", "dark", or "auto" (the default), which follows
+     * the page's `prefers-color-scheme` and changes with it. The root's
+     * `data-scheme` says the scheme drawn, "light" or "dark", and
+     * `manyui-web.css` gives each its palette (WCAG AA).
+     */
+    scheme?: "light" | "dark" | "auto";
 }
 /**
  * Where the host serves the pinned anywidget-instruments bundle, on the
@@ -108,6 +115,8 @@ export interface Component {
         width: number;
         height: number;
     };
+    /** Change the scheme, as the `scheme` option; nothing once unmounted. */
+    scheme(scheme: "light" | "dark" | "auto"): void;
     /** Remove everything; idempotent, so StrictMode can mount twice. */
     unmount(): void;
 }

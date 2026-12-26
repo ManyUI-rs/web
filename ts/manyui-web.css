@@ -1,7 +1,18 @@
 /* The ManyUI `web` component. Hosts set the tones and may override any
    rule; colour is never the only cue (MUI-030). Defaults are the Tableau 10
-   palette plus two, on a white page. */
+   palette plus two, on the component's own background.
+
+   The scheme (the `scheme` option): the root's `data-scheme` is "light" or
+   "dark", and every colour the component draws is a custom property set on
+   the root, light here and dark below. A host overrides one on the root,
+   never on an ancestor: on `.manyui` for light, and on
+   `.manyui[data-scheme="dark"]` for dark. In dark, text is at least 4.5:1
+   on the background and the frame fill, and marks, rings and tones at
+   least 3:1 (WCAG 2, AA); tests/scheme.test.mjs checks both palettes. */
 .manyui {
+  color-scheme: light;
+  --manyui-background: #fff;
+  --manyui-text: #1c1e21;
   --manyui-tone-category-0: #4e79a7;
   --manyui-tone-category-1: #59a14f;
   --manyui-tone-category-2: #76b7b2;
@@ -28,8 +39,49 @@
   --manyui-range-normal: var(--manyui-tone-accent);
   --manyui-range-warning: var(--manyui-tone-caution);
   --manyui-range-alarm: var(--manyui-tone-critical);
+  /* Tiles: directories' fill, the separator between files, labels on their
+     halo, the selection's two rings and the name of the selection. */
+  --manyui-frame-fill: #f4f4f4;
+  --manyui-tile-separator: #fff;
+  --manyui-tile-text: #000;
+  --manyui-tile-halo: rgb(255 255 255 / 0.7);
+  --manyui-selection: #000;
+  --manyui-selection-inner: #fff;
+  --manyui-name-background: rgb(255 255 255 / 0.9);
+  --manyui-focus-ring: Highlight;
+  --manyui-link: LinkText;
+  --manyui-untrusted-border: currentColor;
+  --manyui-untrusted-background: rgb(0 0 0 / 0.04);
   font: inherit;
-  color: inherit;
+  color: var(--manyui-text);
+  background: var(--manyui-background);
+}
+
+/* Dark, from manyui-raster's `Scheme::dark()`: the background, its text, and
+   the tones lightened for it. Categories stay: they are tiles' fills, and a
+   label is drawn on its halo, not on the background. Contrast on the
+   background (#181a1d), and on the frame fill (#24272b): text 15.0 and
+   12.9, link 8.1 and 6.9, warning 6.6 and 5.7; accent and focus ring 7.2
+   and 6.2, positive 7.8 and 6.7, caution 8.7 and 7.5, neutral 6.8 and 5.9. */
+.manyui[data-scheme="dark"] {
+  color-scheme: dark;
+  --manyui-background: #181a1d;
+  --manyui-text: #eceef1;
+  --manyui-tone-neutral: #a8a09e;
+  --manyui-tone-warning: #f47a7a;
+  --manyui-tone-positive: #6cc070;
+  --manyui-tone-caution: #f0aa3c;
+  --manyui-tone-accent: #6eaaf0;
+  --manyui-frame-fill: #24272b;
+  --manyui-tile-separator: #181a1d;
+  --manyui-tile-text: #fff;
+  --manyui-tile-halo: rgb(0 0 0 / 0.7);
+  --manyui-selection: #eceef1;
+  --manyui-selection-inner: #181a1d;
+  --manyui-name-background: rgb(24 26 29 / 0.9);
+  --manyui-focus-ring: #6eaaf0;
+  --manyui-link: #7cb4f5;
+  --manyui-untrusted-background: rgb(255 255 255 / 0.06);
 }
 
 .manyui-tiles {
@@ -329,6 +381,36 @@
   --awi-alarm-hi: var(--manyui-tone-caution);
   --awi-alarm-lolo: var(--manyui-tone-critical);
   --awi-alarm-hihi: var(--manyui-tone-critical);
+}
+
+/* Dark: the library's own light faces, plots, tracks and knobs become the
+   scheme's, as its dark theme maps them (which a document cannot ask for).
+   The background shows through. Contrast: text on the face 12.9, muted
+   text 6.9 on it and 8.0 on the plot; the face's outline 4.1 on the face
+   and 4.8 on the background; the fill 4.2 on its track. */
+.manyui[data-scheme="dark"] .manyui-instrument-view .awi-root {
+  --awi-bg: transparent;
+  --awi-muted: #aab0b8;
+  --awi-face: #24272b;
+  --awi-face-stroke: #80868f;
+  --awi-plot-bg: var(--manyui-background);
+  --awi-grid: #3a3f46;
+  --awi-fill: var(--manyui-tone-accent);
+  --awi-track: #3d424a;
+  --awi-knob: #4b5563;
+  --awi-knob-stroke: #aab0b8;
+  --awi-pointer: currentColor;
+  --awi-trace-0: var(--manyui-tone-accent);
+  --awi-trace-6: #f472b6;
+  --awi-trace-7: #84cc16;
+  --awi-hp-track: #3d424a;
+  --awi-hp-normal: #6b7280;
+  --awi-hp-pointer: currentColor;
+  --awi-stack-blue: #3b82f6;
+  --awi-ne107-maintenance: #3b82f6;
+  --awi-lamp-ink-blue: #111827;
+  --awi-proc-off: #24272b;
+  --awi-pipe: #6b7280;
 }
 
 /* A console (ts/app.ts): the same view on a phone and a computer, by

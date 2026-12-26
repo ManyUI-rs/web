@@ -7,6 +7,12 @@
 // nothing (MUI-032). Styles are in `manyui-web.css`; tones come from the
 // CSS custom properties `--manyui-tone-*` (MUI-030).
 //
+// Its scheme is light or dark: the `scheme` option, or the page's
+// `prefers-color-scheme` with "auto", the default, followed as it changes.
+// The root carries the scheme drawn in `data-scheme`, and the stylesheet
+// gives each its palette, the instruments' `--awi-*` properties included
+// (MUI-045: light and dark themes).
+//
 // Console widgets (MUI-046), secret and text entries (MUI-047, MUI-048),
 // drawing areas (MUI-055) and instruments (MUI-056) are drawn with the
 // text manyui-core gives the other renderers (`status_text`, `link_text`,
@@ -150,6 +156,13 @@ export interface Options {
    * by default: instruments are drawn as their text equivalent.
    */
   instruments?: Instruments;
+  /**
+   * The colours: "light", "dark", or "auto" (the default), which follows
+   * the page's `prefers-color-scheme` and changes with it. The root's
+   * `data-scheme` says the scheme drawn, "light" or "dark", and
+   * `manyui-web.css` gives each its palette (WCAG AA).
+   */
+  scheme?: "light" | "dark" | "auto";
 }
 
 /**
@@ -175,6 +188,8 @@ export interface Component {
   render(document: string | object): boolean;
   /** The size a tiles widget gets, in CSS pixels. */
   tilesSize(): { width: number; height: number };
+  /** Change the scheme, as the `scheme` option; nothing once unmounted. */
+  scheme(scheme: "light" | "dark" | "auto"): void;
   /** Remove everything; idempotent, so StrictMode can mount twice. */
   unmount(): void;
 }
@@ -374,9 +389,16 @@ class MountedComponent implements Component {
   #carets = new Map<string, () => void>();
   /** The host's instruments bundle, when it gave one (MUI-056). */
   #instruments: InstrumentHost | null = null;
+  /** The scheme asked for; "auto" follows the page's. */
+  #scheme: "light" | "dark" | "auto" = "auto";
+  /** The page's `prefers-color-scheme: dark`, listened to while "auto". */
+  #media: MediaQueryList | null = null;
+  #onMedia = (): void => {
+    if (this.#mounted) this.#applyScheme();
+  };
 
   // Partial: a script without types may give no options at all.
-  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments }: Partial<Options> = {}) {
+  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments, scheme = "auto" }: Partial<Options> = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -391,6 +413,7 @@ class MountedComponent implements Component {
     if (density !== "normal" && density !== "compact") {
       throw new Error('manyui-web: density is "normal" or "compact"');
     }
+    checkScheme(scheme);
     this.#options = { onIntent, onSize, onError, activateOn, showTitle };
     // An entry that is not an origin is the host's mistake: refused here.
     this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
@@ -408,6 +431,10 @@ class MountedComponent implements Component {
     this.#root.className = "manyui";
     // A host's narrow panel may ask for tighter rows (manyui-web.css).
     if (density === "compact") this.#root.dataset.density = "compact";
+    // The scheme, before anything is drawn (manyui-web.css).
+    this.#scheme = scheme;
+    this.#listen();
+    this.#applyScheme();
     // A key the person did not mean for this screen never activates: not
     // an input method's composition, not a held Enter, which would go on
     // to the next screen (MUI-022). This covers the choice buttons, which
@@ -491,6 +518,48 @@ class MountedComponent implements Component {
     return true;
   }
 
+  /**
+   * Change the scheme: "light", "dark", or "auto", which follows the
+   * page's `prefers-color-scheme`. Nothing once unmounted.
+   */
+  scheme(scheme: "light" | "dark" | "auto"): void {
+    checkScheme(scheme);
+    if (!this.#mounted) {
+      return;
+    }
+    this.#scheme = scheme;
+    this.#listen();
+    this.#applyScheme();
+  }
+
+  /** Listen to the page's scheme while "auto" only. */
+  #listen(): void {
+    const auto = this.#scheme === "auto";
+    if (auto && !this.#media) {
+      this.#media = globalThis.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
+      this.#media?.addEventListener("change", this.#onMedia);
+    } else if (!auto && this.#media) {
+      this.#media.removeEventListener("change", this.#onMedia);
+      this.#media = null;
+    }
+  }
+
+  /**
+   * Draw in the scheme asked for, or the page's. The stylesheet follows the
+   * root's `data-scheme`; the instruments' ranges get their colours when
+   * drawn, so a document holding them is drawn again.
+   */
+  #applyScheme(): void {
+    const drawn = this.#scheme === "auto" ? (this.#media?.matches ? "dark" : "light") : this.#scheme;
+    if (this.#root.dataset.scheme === drawn) {
+      return;
+    }
+    this.#root.dataset.scheme = drawn;
+    if (this.#instruments && this.#document) {
+      this.#draw();
+    }
+  }
+
   /** Remove everything this component added; idempotent. */
   unmount(): void {
     if (!this.#mounted) {
@@ -500,6 +569,8 @@ class MountedComponent implements Component {
     cancelAnimationFrame(this.#frame);
     cancelAnimationFrame(this.#resizeFrame);
     this.#observer.disconnect();
+    this.#media?.removeEventListener("change", this.#onMedia);
+    this.#media = null;
     this.#root.remove();
     this.#probe.remove();
     // Each instrument's cleanup, its container, and the stylesheet's link.
@@ -1539,6 +1610,13 @@ function instrumentHost(
     element,
     ...callbacks,
   });
+}
+
+/** A scheme option: "light", "dark" or "auto"; anything else throws. */
+function checkScheme(scheme: unknown): void {
+  if (scheme !== "light" && scheme !== "dark" && scheme !== "auto") {
+    throw new Error('manyui-web: scheme is "light", "dark" or "auto"');
+  }
 }
 
 /** The drawn element matching `selector` that holds the event's target. */

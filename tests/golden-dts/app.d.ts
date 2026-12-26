@@ -71,8 +71,8 @@ export interface ConsoleOptions {
     labels?: Partial<Labels>;
     consoleLabels?: Partial<ConsoleLabels>;
     activateOn?: "double" | "click";
-    /** The view's scheme, as for the component; "auto" by default. */
-    scheme?: "light" | "dark" | "auto";
+    /** The view's scheme, as for the component; "inherit" by default. */
+    scheme?: "inherit" | "light" | "dark" | "auto";
 }
 export interface Console {
     open(route: string): void;

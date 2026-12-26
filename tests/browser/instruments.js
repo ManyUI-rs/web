@@ -235,18 +235,6 @@ try {
   component.render(plant(4, [{ ...tank(2.5), traits: { value: 2.5, min: 0, max: 7, lo: 0.5, hi: 4.5 } }, gauge(4.2), led(true)]));
   check("off with a callback only removes it from every event", fired === 2);
 
-  // An explicit scheme: the ranges' colours follow it, the drawings kept.
-  const lightRanges = JSON.stringify([{ from: 0, to: 8, color: "#4e79a7" }, { from: 8, to: 10, color: "#e15759" }]);
-  component.scheme("dark");
-  check("dark: the ranges in the dark scheme's colours", JSON.stringify(model("gauge")?.get("ranges")) === JSON.stringify([
-    { from: 0, to: 8, color: "#6eaaf0" }, { from: 8, to: 10, color: "#f47a7a" },
-  ]), JSON.stringify(model("gauge")?.get("ranges")));
-  check("dark: the same drawings", log.renders === 3 && $$(".manyui-instrument-view").every((box, index) => box === views[index]));
-  component.scheme("light");
-  check("light again: its ranges", JSON.stringify(model("gauge")?.get("ranges")) === lightRanges, JSON.stringify(model("gauge")?.get("ranges")));
-  component.scheme("inherit");
-  check("inherit: the light palette's ranges, as before", JSON.stringify(model("gauge")?.get("ranges")) === lightRanges);
-
   // An instrument that leaves: its cleanups, its container.
   const pressure = view("gauge");
   check("an instrument leaves", component.render(plant(5, [tank(2.5), led(true)])));
@@ -280,6 +268,36 @@ try {
     && log.initializes === log.initCleanups, JSON.stringify(log));
   check("then drawn again", component.render(plant(9, [tank(3), led(false)])) && $$(".manyui-instrument-view").length === 2);
   check("from new models", log.models.at(-1)?.get("value") === false && log.renders - log.cleanups === 2);
+
+  // A scheme changed: every instrument is rendered anew in its colours,
+  // the former drawings cleaned up; the same scheme again reads the
+  // page's colours again (an ancestor's, with "inherit").
+  const lastGauge = () => log.models.findLast((m) => m.get("_kind") === "gauge");
+  const rangesOf = () => JSON.stringify(lastGauge()?.get("ranges"));
+  const coloured = (normal, alarm) => JSON.stringify([{ from: 0, to: 8, color: normal }, { from: 8, to: 10, color: alarm }]);
+  check("with a gauge", component.render(plant(10, [tank(3), gauge(4.2), led(false)])) && $$(".manyui-instrument-view").length === 3);
+  const gaugeBox = view("gauge");
+  const rendered = log.renders;
+  component.scheme("light");
+  check("light: rendered anew", log.renders === rendered + 3 && log.renders - log.cleanups === 3 && view("gauge") !== gaugeBox
+    && !gaugeBox.isConnected, JSON.stringify(log));
+  check("light: the light ranges", rangesOf() === coloured("#4e79a7", "#e15759"), rangesOf());
+  component.scheme("dark");
+  check("dark: the dark ranges", rangesOf() === coloured("#6eaaf0", "#f47a7a"), rangesOf());
+  check("dark: rendered anew, the former cleaned up", log.renders === rendered + 6 && log.renders - log.cleanups === 3
+    && log.initializes - log.initCleanups === 3, JSON.stringify(log));
+  component.scheme("inherit");
+  check("inherit: the light palette's ranges, as before", rangesOf() === coloured("#4e79a7", "#e15759"), rangesOf());
+  host.style.setProperty("--manyui-tone-warning", "#123456");
+  component.scheme("inherit");
+  check("inherit again: an ancestor's tone read again", rangesOf() === coloured("#4e79a7", "#123456"), rangesOf());
+  host.style.removeProperty("--manyui-tone-warning");
+  component.scheme("inherit");
+  check("an unchanged draw keeps the drawings", (() => {
+    const before = log.renders;
+    component.render(plant(11, [tank(3), gauge(4.2), led(false)]));
+    return log.renders === before;
+  })());
 
   // Unmount: every cleanup, the stylesheet, nothing left running.
   component.unmount();
@@ -367,19 +385,41 @@ try {
     const ranges = $$("path.awi-range", view("gauge"));
     check("bundle: a gauge's ranges in the scheme's colours", ranges.length === 2 && getComputedStyle(ranges[0]).fill === "rgb(78, 121, 167)"
       && getComputedStyle(ranges[1]).fill === "rgb(225, 87, 89)", ranges.map((path) => getComputedStyle(path).fill).join(" "));
-    // Dark: the library's faces and plots become the scheme's, and the
-    // ranges follow.
-    real.scheme("dark");
+    // Light, then dark: the gauge is rendered anew, its ranges in the
+    // resolved dark colours, without a new document, and the library's
+    // faces and plots become the scheme's.
     const fills = () => $$("path.awi-range", view("gauge")).map((path) => getComputedStyle(path).fill).join(" ");
+    const resolved = (name) => {
+      const probe = document.createElement("span");
+      probe.style.color = `var(${name})`;
+      $(".manyui").append(probe);
+      const colour = getComputedStyle(probe).color;
+      probe.remove();
+      return colour;
+    };
+    const resolvedRanges = () => `${resolved("--manyui-resolved-range-normal")} ${resolved("--manyui-resolved-range-alarm")}`;
+    real.scheme("light");
+    check("bundle: light, the light ranges", await until(() => fills() === "rgb(78, 121, 167) rgb(225, 87, 89)"), fills());
+    const lightGauge = root("gauge");
+    real.scheme("dark");
+    check("bundle: dark, the resolved dark ranges", resolvedRanges() === "rgb(110, 170, 240) rgb(244, 122, 122)"
+      && await until(() => fills() === resolvedRanges()), `${fills()} / ${resolvedRanges()}`);
+    check("bundle: dark, drawn anew", root("gauge") !== null && root("gauge") !== lightGauge && !lightGauge?.isConnected);
     check("bundle: dark reaches --awi-*", awi("gauge", "--awi-face") === "#24272b" && awi("gauge", "--awi-accent") === "#6eaaf0"
       && awi("tank", "--awi-alarm-hi") === "#f0aa3c", `${awi("gauge", "--awi-face")} ${awi("gauge", "--awi-accent")} ${awi("tank", "--awi-alarm-hi")}`);
     check("bundle: dark text on the face", root("gauge") && getComputedStyle(root("gauge")).color === "rgb(236, 238, 241)",
       root("gauge") && getComputedStyle(root("gauge")).color);
-    check("bundle: a gauge's ranges in the dark colours", await until(() => fills() === "rgb(110, 170, 240) rgb(244, 122, 122)"), fills());
     real.scheme("light");
     check("bundle: light again", await until(() => fills() === "rgb(78, 121, 167) rgb(225, 87, 89)") && awi("gauge", "--awi-face") === "#f9fafb",
       `${fills()} ${awi("gauge", "--awi-face")}`);
+    // "inherit": an ancestor's tone, read again by scheme("inherit").
     real.scheme("inherit");
+    host.style.setProperty("--manyui-tone-warning", "#123456");
+    real.scheme("inherit");
+    check("bundle: inherit, an ancestor's tone in the ranges", await until(() => fills() === "rgb(78, 121, 167) rgb(18, 52, 86)"), fills());
+    host.style.removeProperty("--manyui-tone-warning");
+    real.scheme("inherit");
+    check("bundle: inherit, the light ranges again", await until(() => fills() === "rgb(78, 121, 167) rgb(225, 87, 89)"), fills());
     check("bundle: the text equivalent stays", JSON.stringify($$(".manyui-instrument").map((item) => item.textContent)) === JSON.stringify(TEXTS)
       && $$(".manyui-instrument").every((item) => item.classList.contains("manyui-hidden")));
     check("bundle: hidden from assistive technology", $$(".manyui-instrument-view").every((box) => box.inert && box.getAttribute("aria-hidden") === "true"));

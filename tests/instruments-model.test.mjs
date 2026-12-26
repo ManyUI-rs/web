@@ -84,7 +84,7 @@ test("a stack light is made wide enough for its rows, never the document", () =>
   assert.deepEqual(instrumentTraits(widget, stack, colours, width).size, [row("Stopped or aborted"), 200]);
   // Rows without a label are named by their colour; short ones keep the
   // contract's width; the default tiers when the document gives none.
-  assert.deepEqual(stackLightSize({ tiers: ["red"] }, stack, width), [120, 200]);
+  assert.deepEqual(stackLightSize({ tiers: ["red"] }, stack, (text) => 4 * [...text].length), [120, 200]);
   assert.deepEqual(stackLightSize({ labels: ["", "", "A label for the green tier"] }, stack, width), [row("A label for the green tier"), 200]);
   // The buzzer's word, in a row of its own.
   assert.deepEqual(stackLightSize({ tiers: ["red"], buzzer: true }, stack, (text) => (text.includes("BUZZER") ? 100 : 10)), [172, 200]);

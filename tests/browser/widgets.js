@@ -344,6 +344,88 @@ try {
   check("Enter's key says done there", named().getAttribute("enterkeyhint") === "done");
   entry.unmount();
 
+  // OK and Back (MUI-052), on the playground's right-to-left question: OK
+  // does what Enter does, the first enabled choice, which is marked; Back
+  // is the host's Escape, an outcome, drawn for a host that hears it.
+  const chosen = [];
+  const outcomes = [];
+  const question = mount(host, {
+    manyui,
+    onIntent: (event) => chosen.push(event),
+    onOutcome: (outcome) => outcomes.push(outcome),
+    onError: (error) => errors.push(error),
+  });
+  const language = (extra = {}) => ({
+    version: "manyui-document/1", screen_id: "language", title: "\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a",
+    dir: "rtl", lang: "ar", ok: true, back: true, ...extra,
+    root: {
+      type: "group", id: "main", label: "",
+      children: [
+        { type: "text", id: "intro", text: "\u0627\u062e\u062a\u0631 \u0644\u063a\u0629 \u0627\u0644\u0648\u0627\u062c\u0647\u0629." },
+        { type: "choice", id: "arabic", label: "\u0627\u0644\u0639\u0631\u0628\u064a\u0629", enabled: true },
+        { type: "choice", id: "english", label: "English", enabled: true },
+      ],
+    },
+  });
+  check("question render", question.render(language()), JSON.stringify(errors.at(-1)));
+  await frames();
+  const drawnParts = () => JSON.stringify([...host.querySelectorAll(".manyui-buttons button")].map((b) => b.dataset.part));
+  check("Back then OK", drawnParts() === '["back","ok"]', drawnParts());
+  const okButton = $('.manyui-buttons [data-part="ok"]');
+  const backButton = $('.manyui-buttons [data-part="back"]');
+  check("OK and Back named", okButton?.textContent === "OK" && backButton?.textContent === "Back");
+  check("OK and Back are 44 px", big(okButton) && big(backButton));
+  check("Back at the start, right of OK, in a right-to-left screen",
+    okButton && backButton && backButton.getBoundingClientRect().left >= okButton.getBoundingClientRect().right,
+    JSON.stringify([backButton?.getBoundingClientRect().left, okButton?.getBoundingClientRect().right]));
+  const arabicChoice = $('[data-choice="arabic"]');
+  const englishChoice = $('[data-choice="english"]');
+  check("the choice OK answers is current", arabicChoice?.getAttribute("aria-current") === "true"
+    && !englishChoice?.hasAttribute("aria-current"));
+  check("OK is described by it", arabicChoice?.id !== "" && okButton?.getAttribute("aria-describedby") === arabicChoice?.id
+    && document.getElementById(okButton.getAttribute("aria-describedby")) === arabicChoice);
+  const dot = (node) => getComputedStyle(node, "::before");
+  check("marked by a dot and bold, not by colour alone",
+    Number(getComputedStyle(arabicChoice).fontWeight) >= 700 && dot(arabicChoice).borderTopStyle === "solid"
+      && parseFloat(dot(arabicChoice).borderTopWidth) > 0 && dot(englishChoice).content === "none"
+      && Number(getComputedStyle(englishChoice).fontWeight) < 700,
+    JSON.stringify([getComputedStyle(arabicChoice).fontWeight, dot(arabicChoice).borderTopWidth, dot(englishChoice).content]));
+  check("the dot is no text", arabicChoice?.textContent === "\u0627\u0644\u0639\u0631\u0628\u064a\u0629");
+  okButton.click();
+  check("OK chooses it", chosen.length === 1 && chosen[0].type === "choice" && chosen[0].choice === "arabic",
+    JSON.stringify(chosen));
+  backButton.click();
+  check("Back is the host's Escape, no event", JSON.stringify(outcomes) === '["cancel"]' && chosen.length === 1,
+    JSON.stringify(outcomes));
+  // A first choice disabled is skipped, as Enter skips it.
+  const skipped = language();
+  skipped.root.children[1].enabled = false;
+  check("skipped render", question.render(skipped));
+  check("the first enabled choice is marked", $('[aria-current="true"]')?.dataset.choice === "english");
+  $('[data-part="ok"]').click();
+  check("and OK chooses it", chosen.at(-1)?.choice === "english", JSON.stringify(chosen.at(-1)));
+  // A screen with an action of its own has no OK, and nothing is marked.
+  check("actions render", question.render(language({ actions: ["english"] })), JSON.stringify(errors.at(-1)));
+  check("no OK beside an action", drawnParts() === '["back"]' && !$("[aria-current]"), drawnParts());
+  check("unmarked render", question.render(language({ ok: undefined, back: undefined })));
+  check("no button on a screen not marked", !$(".manyui-buttons") && !$("[aria-current]"));
+  // Without choices, OK is the host's Enter.
+  const notice = {
+    version: "manyui-document/1", screen_id: "notice", title: "Notice", ok: true,
+    root: { type: "group", id: "g", label: "", children: [{ type: "text", id: "t", text: "Done." }] },
+  };
+  check("notice render", question.render(notice));
+  $('[data-part="ok"]')?.click();
+  check("OK without choices confirms", JSON.stringify(outcomes) === '["cancel","confirm"]', JSON.stringify(outcomes));
+  question.unmount();
+  // A host that hears no outcome gets no button that would do nothing.
+  const deaf = mount(host, { manyui, onError: (error) => errors.push(error) });
+  check("deaf render", deaf.render(language()));
+  check("without onOutcome, OK only", drawnParts() === '["ok"]', drawnParts());
+  check("deaf notice render", deaf.render(notice));
+  check("without onOutcome, no OK without choices", !$(".manyui-buttons"));
+  deaf.unmount();
+
   // Unicode text in both directions (MUI-057): each text in its own
   // isolate, controls as manyui-core escapes them.
   const unicode = mount(host, { manyui, onError: (error) => errors.push(error) });

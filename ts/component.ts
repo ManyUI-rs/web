@@ -81,6 +81,9 @@ export interface Labels {
   /** The accessible names of a pager's `<` and `>`. */
   previousPage: string;
   nextPage: string;
+  /** The OK and Back buttons (MUI-052), as manyui-core's `Labels`. */
+  ok: string;
+  back: string;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -111,6 +114,8 @@ export const LABELS: Labels = {
   // The names of a pager's moves, drawn as `<` and `>`.
   previousPage: "Previous page",
   nextPage: "Next page",
+  ok: "OK",
+  back: "Back",
 };
 
 export interface Options {
@@ -126,6 +131,15 @@ export interface Options {
    * `instruments.`, with the instrument's ID when it concerns one.
    */
   onError?: (refusal: Refusal) => void;
+  /**
+   * What the OK and Back buttons give that is no event (MUI-052): "confirm",
+   * OK on a screen without choices, to handle as the host's Enter, and
+   * "cancel", Back, to handle as its Escape. On a screen marked `"back":
+   * true`, Back is drawn only for a host that gives this, and so is OK on
+   * a screen marked `"ok": true` without choices: never a button that does
+   * nothing.
+   */
+  onOutcome?: (outcome: "confirm" | "cancel") => void;
   labels?: Partial<Labels>;
   /**
    * How a pointer opens a tile or a tree or table row: "double" (the
@@ -325,6 +339,10 @@ interface DrawnDocument {
   lang?: string;
   /** Enter answers this screen (MUI-052). */
   ok?: boolean;
+  /** Escape goes back on this screen (MUI-052). */
+  back?: boolean;
+  /** The body's choices that are actions (MUI-051). */
+  actions?: string[];
   root: Widget;
   footer?: Widget[];
 }
@@ -337,6 +355,7 @@ interface Settings {
   onIntent?: (event: Event) => void;
   onSize?: (size: Size) => void;
   onError?: (refusal: Refusal) => void;
+  onOutcome?: (outcome: "confirm" | "cancel") => void;
   activateOn: "double" | "click";
   showTitle: boolean;
 }
@@ -385,6 +404,8 @@ class MountedComponent implements Component {
   #draws = 0;
   /** The revision of the document drawn: edits are made on it. */
   #drawnRevision: number | undefined;
+  /** The choice that OK and Enter answer on the screen drawn (MUI-052). */
+  #answers: string | null = null;
   #lastSize = "";
   /** What the drawing depends on in the last size: width, ratio, tiles. */
   #lastLayout = "";
@@ -408,7 +429,7 @@ class MountedComponent implements Component {
   };
 
   // Partial: a script without types may give no options at all.
-  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments, scheme = "inherit" }: Partial<Options> = {}) {
+  constructor(element: HTMLElement, { manyui, onIntent, onSize, onError, onOutcome, labels, activateOn = "double", externalOrigins = [], showTitle = true, density = "normal", instruments, scheme = "inherit" }: Partial<Options> = {}) {
     if (!manyui) {
       throw new Error("manyui-web: mount needs the module returned by init");
     }
@@ -424,7 +445,7 @@ class MountedComponent implements Component {
       throw new Error('manyui-web: density is "normal" or "compact"');
     }
     checkScheme(scheme);
-    this.#options = { onIntent, onSize, onError, activateOn, showTitle };
+    this.#options = { onIntent, onSize, onError, onOutcome, activateOn, showTitle };
     // An entry that is not an origin is the host's mistake: refused here.
     this.#origins = new Set(Array.from(externalOrigins, (origin) => new URL(origin).origin));
     if (instruments !== undefined) {
@@ -663,6 +684,10 @@ class MountedComponent implements Component {
     for (const event of answer.events ?? []) {
       this.#options.onIntent?.(event);
     }
+    // OK without choices, or Back: the host's Enter or Escape (MUI-052).
+    if (answer.outcome) {
+      this.#options.onOutcome?.(answer.outcome);
+    }
     return answer;
   }
 
@@ -721,6 +746,8 @@ class MountedComponent implements Component {
     const part = active && within ? within.dataset.part : undefined;
     this.#carets.clear();
     this.#instruments?.begin();
+    const chrome = this.#chrome(doc);
+    this.#answers = chrome.answers;
     const body = document.createElement("div");
     body.className = "manyui-body";
     body.append(this.#widget(doc.root));
@@ -729,6 +756,7 @@ class MountedComponent implements Component {
     for (const widget of doc.footer ?? []) {
       footer.append(this.#widget(widget));
     }
+    const buttons = this.#buttons(chrome);
     const title = document.createElement("h2");
     // A host whose own heading names the panel may hide the title; it stays
     // for screen readers, which still get the screen's name (MUI-009).
@@ -744,7 +772,7 @@ class MountedComponent implements Component {
         this.#root.setAttribute(name, value);
       }
     }
-    this.#root.replaceChildren(title, body, footer);
+    this.#root.replaceChildren(title, body, footer, ...(buttons ? [buttons] : []));
     // The instruments not drawn again have left: their cleanups run.
     this.#instruments?.end();
     if (active) {
@@ -782,6 +810,62 @@ class MountedComponent implements Component {
         }
       });
     });
+  }
+
+  /**
+   * The OK and Back buttons of `doc` (MUI-052), as manyui-raster draws them:
+   * OK on a screen marked `"ok": true` that has no action of its own
+   * (MUI-051), doing what Enter does, the first enabled choice of the body,
+   * which `answers` names; Back on a screen marked `"back": true`, doing
+   * what Escape does. A button whose outcome no host hears is not drawn:
+   * Back, and OK without choices, need `onOutcome`.
+   */
+  #chrome(doc: DrawnDocument): { ok: boolean; back: boolean; choices: boolean; answers: string | null } {
+    const listens = this.#options.onOutcome !== undefined;
+    const choices: { id: string; enabled: boolean }[] = [];
+    const walk = (widget: Widget): void => {
+      if (widget.type === "group") {
+        for (const child of widget.children) walk(child);
+      } else if (widget.type === "choice") {
+        choices.push(widget);
+      }
+    };
+    walk(doc.root);
+    const ok = doc.ok === true && (doc.actions ?? []).length === 0 && (choices.length > 0 || listens);
+    const answers = ok ? (choices.find((choice) => choice.enabled)?.id ?? null) : null;
+    return { ok, back: doc.back === true && listens, choices: choices.length > 0, answers };
+  }
+
+  /** Back then OK, at the end of the screen, or null when neither is drawn. */
+  #buttons(chrome: { ok: boolean; back: boolean; choices: boolean; answers: string | null }): HTMLDivElement | null {
+    if (!chrome.ok && !chrome.back) {
+      return null;
+    }
+    const area = document.createElement("div");
+    area.className = "manyui-buttons";
+    const button = (part: "ok" | "back", label: string): HTMLButtonElement => {
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "manyui-button";
+      node.dataset.part = part;
+      node.textContent = label;
+      node.addEventListener("click", () => this.#call(part === "ok" ? { op: "ok" } : { op: "back" }));
+      return node;
+    };
+    if (chrome.back) {
+      area.append(button("back", this.#labels.back));
+    }
+    if (chrome.ok) {
+      const ok = button("ok", this.#labels.ok);
+      if (chrome.answers !== null) {
+        ok.setAttribute("aria-describedby", `${this.#id}-${chrome.answers}-choice`);
+      } else if (chrome.choices) {
+        // Every choice disabled: OK has nothing to answer.
+        ok.disabled = true;
+      }
+      area.append(ok);
+    }
+    return area;
   }
 
   #widget(widget: Widget): HTMLElement {
@@ -854,6 +938,14 @@ class MountedComponent implements Component {
         button.type = "button";
         button.disabled = !widget.enabled;
         button.dataset.choice = widget.id;
+        if (widget.id === this.#answers) {
+          // The choice OK and Enter answer, as manyui-raster's radio dot
+          // marks its cursor (MUI-051, CA-01): drawn with a dot and bold,
+          // never colour alone (MUI-030), and current for assistive
+          // technology; OK is described by it.
+          button.id = `${this.#id}-${widget.id}-choice`;
+          button.setAttribute("aria-current", "true");
+        }
         button.addEventListener("click", () => this.#call({ op: "choose", choice: widget.id }));
         return button;
       }

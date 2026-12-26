@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- OK and Back (MUI-052), which `manyui-rs` documents mark with `"ok": true` and `"back": true`, and which only `manyui-raster` drew: a screen marked so, such as the playground's right-to-left question, showed neither in the Web view, and the pointer could not answer it or go back. The component now draws them, at the end of the screen, Back then OK, in the document's direction, from the host's `labels` (`ok`, `back`, as `manyui-core`'s `Labels`).
+  - OK is drawn on a screen marked `"ok": true` that has no action of its own (MUI-051), and does what Enter does: the first enabled choice of the body, or, on a screen without choices, the `confirm` outcome. The choice it answers is marked, as `manyui-raster` marks its list's cursor: a dot before the label, drawn as a border so that forced colours keep it, and bold, never colour alone (MUI-030), `aria-current="true"`, and OK is described by it (`aria-describedby`). Before, no choice showed what OK or Enter would answer.
+  - Back is drawn on a screen marked `"back": true`, and does what Escape does: the `cancel` outcome.
+  - The engine takes them as requests, `{"op": "ok"}` and `{"op": "back"}`, checked against the document shown (`no-ok`, `no-back`, `no-choice`) and held while an edit is in flight, as Enter is (MUI-048). Outcomes are no `manyui-intent/1` events: the answer carries `outcome`, and the component gives it to the new option `onOutcome("confirm" | "cancel")`, which the host handles as its Enter and Escape. A button whose outcome no host hears, Back or OK without choices, is not drawn.
+  - Tests: the engine (OK chooses the first enabled choice, skips a disabled one, confirms without choices, is refused without the mark or beside an action; Back's outcome; both held and released), and in headless Chromium the right-to-left question: Back then OK, 44 px, Back at the start of the right-to-left row, the first enabled choice current, describing OK, marked by a dot and bold, OK's choice event, Back's and OK's outcomes, no OK beside an action, no button without the marks, and none whose outcome no host hears.
+
+  Assisted-by: AI.
+
 ### Changed
 
 - Tones and ranges set on an ancestor now take effect. `--manyui-tone-*` and `--manyui-range-*` used to be set on the component's root itself, which hid any value a host set on an ancestor; with the default scheme, `"inherit"` (below), the root no longer sets them, so a host that already sets them on an ancestor sees them drawn, where before the root's own values won. A page that sets none sees no change. For example, the playground's view frame set dark tones (`--manyui-tone-positive`, `--manyui-tone-caution`, `--manyui-tone-warning`) on an ancestor for its dark theme; they used to be ignored and are now drawn. A host that set them by mistake removes them, or chooses an explicit scheme, under which the root sets its own palette again. Colour properties the stylesheet read with a fallback (`--manyui-frame-fill`, `--manyui-selection`, …) were already read from ancestors, and still are.

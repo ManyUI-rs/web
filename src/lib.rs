@@ -144,6 +144,18 @@ enum Request {
     /// document that says Enter answers it (`"ok": true`). It selects the
     /// first enabled choice, where the TUI's choice focus starts.
     Enter { widget: String },
+    /// The OK button, which the page draws on a screen marked `"ok": true`
+    /// that has no action of its own (MUI-051, MUI-052): it does what Enter
+    /// does, the first enabled choice, or, on a screen without choices, the
+    /// `confirm` outcome, which the host handles as its Enter.
+    #[serde(rename = "ok")]
+    OkButton,
+    /// The Back button, which the page draws on a screen marked
+    /// `"back": true` (MUI-052): it does exactly what Escape does, the
+    /// `cancel` outcome, which the host handles. Neither outcome is a
+    /// `manyui-intent/1` event.
+    #[serde(rename = "back")]
+    BackButton,
     /// The page drew the current document and scrolled focus into view:
     /// activation may now act on it (MUI-029), and a request held while
     /// edits were in flight is released (MUI-048).
@@ -784,6 +796,8 @@ impl Engine {
         let Some(document) = &self.document else {
             return refused("no-document");
         };
+        // What OK or Back gives the host instead of an event (MUI-052).
+        let mut outcome: Option<&str> = None;
         let event = match request {
             Request::Clear | Request::Shown | Request::Recompose { .. } => {
                 unreachable!("handled above")
@@ -897,6 +911,33 @@ impl Engine {
                     Err(answer) => return answer,
                 }
             }
+            Request::OkButton => {
+                // Drawn only where Enter answers the screen and it has no
+                // action of its own, which OK never acts on (MUI-051).
+                if !document.has_ok() || !document.actions().is_empty() {
+                    return refused("no-ok");
+                }
+                let choices = document.choice_screen().choices;
+                if choices.is_empty() {
+                    outcome = Some("confirm");
+                    None
+                } else {
+                    let Some(first) = choices.into_iter().find(|choice| choice.enabled) else {
+                        return refused("no-choice");
+                    };
+                    match chosen(document, first.id) {
+                        Ok(event) => Some(event),
+                        Err(answer) => return answer,
+                    }
+                }
+            }
+            Request::BackButton => {
+                if !document.has_back() {
+                    return refused("no-back");
+                }
+                outcome = Some("cancel");
+                None
+            }
         };
         // An edit of a document with revisions is in flight until the host
         // answers it; without revisions there is no answer to wait for.
@@ -908,11 +949,15 @@ impl Engine {
             Ok(event) => event,
             Err(error) => return json!({ "ok": false, "error": error_json(&error) }),
         };
-        json!({
+        let mut answer = json!({
             "ok": true,
             "event": event.map(|event| serde_json::from_str::<Value>(&event).expect("valid JSON")),
             "focus": self.focus_json(),
-        })
+        });
+        if let Some(outcome) = outcome {
+            answer["outcome"] = json!(outcome);
+        }
+        answer
     }
 
     /// The edits that replace the drawn `range` of the text entry `widget`

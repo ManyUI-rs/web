@@ -71,6 +71,8 @@ export interface ConsoleOptions {
     labels?: Partial<Labels>;
     consoleLabels?: Partial<ConsoleLabels>;
     activateOn?: "double" | "click";
+    /** The view's scheme, as for the component; "auto" by default. */
+    scheme?: "light" | "dark" | "auto";
 }
 export interface Console {
     open(route: string): void;
@@ -90,7 +92,7 @@ export interface Console {
  *   product's CSRF header `{"X-ClusterConsole-Session": "1"}`;
  * - `maxBodyBytes`: the largest response body (default 4 MiB);
  * - `onSignIn`: called when the product answers 401;
- * - `labels`, `consoleLabels`, `activateOn`: as for the component.
+ * - `labels`, `consoleLabels`, `activateOn`, `scheme`: as for the component.
  * Bases are absolute paths ending in "/". The product's event streams must
  * answer without redirects, which EventSource cannot refuse.
  * Returns `{open(route), widthClass(), unmount()}`.

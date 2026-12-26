@@ -96,7 +96,19 @@ command cp -f LICENSE "$out/LICENSE"
 # own licence, for the component's `instruments` option. Its pins are read
 # from the script that builds it.
 sh scripts/build-instruments.sh "$out/instruments"
-pin() { sed -n "s/^$1=//p" scripts/build-instruments.sh; }
+# A pin is its own line, NAME=value: the lines that pass it on to node
+# (NAME="$NAME" node -e ...) are not one.
+pin() {
+    value=$(sed -n "s/^$1=\([0-9A-Za-z.]*\)\$/\1/p" scripts/build-instruments.sh)
+    case "$value" in
+        "" | *"
+"*)
+            echo "package.sh: scripts/build-instruments.sh has no single $1 pin" >&2
+            exit 1
+            ;;
+    esac
+    printf '%s\n' "$value"
+}
 industrial=$(pin INDUSTRIAL_REV)
 awi_core=$(pin CORE_REV)
 contract=$(pin CONTRACT_VERSION)

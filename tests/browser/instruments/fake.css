@@ -1,0 +1,9 @@
+/* SPDX-FileCopyrightText: 2026 ManyUI-rs contributors
+   SPDX-License-Identifier: MIT */
+/* The stand-in module's stylesheet (MUI-056 tests): loaded by the host's
+   <link>, never injected. */
+.fake-afm {
+  display: block;
+  width: 24px;
+  height: 24px;
+}

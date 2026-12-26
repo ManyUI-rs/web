@@ -28,6 +28,7 @@
 //   An instrument that leaves the document, and every one on unmount, has
 //   the cleanup that `render` (and `initialize`) returned called, and its
 //   container removed.
+// - A stack light is given a `size` wide enough for its rows' labels.
 
 import type { Refusal } from "./engine.js";
 
@@ -93,18 +94,75 @@ export function readContract(json: unknown, version: string): ContractRead {
   return { ok: true, kinds };
 }
 
+/** The width of a text in CSS pixels, in the font it is drawn in. */
+export type Measure = (text: string) => number;
+
+/**
+ * A stack light's rows, as anywidget-instruments-industrial draws them: in
+ * bold 10 px, in the library's font, to the right of a 40 px column that
+ * starts at 8 px; the buzzer's word in a row of its own.
+ */
+const STACK_FONT = '700 10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+let measured: Measure | null = null;
+
+/** Measured on a canvas in the rows' font; estimated without one. */
+function measure(): Measure {
+  if (measured) return measured;
+  const context = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  if (context) {
+    context.font = STACK_FONT;
+    measured = (text) => context.measureText(text).width;
+  } else {
+    measured = (text) => [...text].length * 7;
+  }
+  return measured;
+}
+
+/** The widest a stack light is made, in CSS pixels: wider rows scroll. */
+const STACK_MAX_WIDTH = 1024;
+
+/**
+ * A stack light's `size`: the contract's height, and a width that holds its
+ * widest row, or the contract's width if wider. The library draws its rows
+ * at a fixed size (120 × 200 by default), which cuts a label longer than a
+ * colour name; the size is the renderer's, never the document's (MUI-056).
+ */
+export function stackLightSize(traits: Record<string, unknown>, contract: ContractWidget, width: Measure): [number, number] {
+  const size = contract.defaults.size;
+  const [w, h]: number[] =
+    Array.isArray(size) && size.length >= 2 && size.every((n) => typeof n === "number" && n > 0) ? size : [120, 200];
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const tiers = Array.isArray(traits.tiers) ? list(traits.tiers) : list(contract.defaults.tiers);
+  const labels = list(traits.labels);
+  // The column is 40 px from a width of 115 px, its rows 6 px to its right,
+  // the buzzer's 16 px; each row as wide as its widest state.
+  let widest = 0;
+  tiers.forEach((colour, index) => {
+    const text = labels[index];
+    const label = typeof text === "string" && text ? text : String(colour);
+    widest = Math.max(widest, 54 + width(`\u25d0 ${label}: BLINK`));
+  });
+  if (traits.buzzer === true) widest = Math.max(widest, 64 + width("\u266a BUZZER"));
+  // A margin for the font the page resolves.
+  const needed = Math.ceil(widest + 8);
+  return [Math.min(STACK_MAX_WIDTH, Math.max(w, needed)), h];
+}
+
 /**
  * The traits of an instrument's model: the document's, which manyui-core
  * validated, then those the host writes. `label` is the document's `name`;
  * `mode` is "indicator"; `_heartbeat` is 0 and `_session` empty; the ranges
  * by role become the module's `ranges`, coloured from `colours`, when the
  * kind has that trait. A role without a colour is drawn as the library
- * draws a range.
+ * draws a range. A stack light gets a `size` that holds its rows
+ * (`stackLightSize`, with `width` measuring them).
  */
 export function instrumentTraits(
   widget: InstrumentWidget,
   contract: ContractWidget,
   colours: RangeColours,
+  width: Measure = measure(),
 ): Record<string, unknown> {
   const traits: Record<string, unknown> = { ...widget.traits };
   traits._kind = widget.kind;
@@ -116,6 +174,9 @@ export function instrumentTraits(
     traits.ranges = (widget.ranges ?? []).map(({ from, to, role }) =>
       colours[role] ? { from, to, color: colours[role] } : { from, to },
     );
+  }
+  if (widget.kind === "stacklight") {
+    traits.size = stackLightSize(traits, contract, width);
   }
   return traits;
 }

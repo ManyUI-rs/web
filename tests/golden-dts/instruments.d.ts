@@ -39,15 +39,25 @@ export type ContractRead = {
  * that are not abstract, with their traits' defaults.
  */
 export declare function readContract(json: unknown, version: string): ContractRead;
+/** The width of a text in CSS pixels, in the font it is drawn in. */
+export type Measure = (text: string) => number;
+/**
+ * A stack light's `size`: the contract's height, and a width that holds its
+ * widest row, or the contract's width if wider. The library draws its rows
+ * at a fixed size (120 × 200 by default), which cuts a label longer than a
+ * colour name; the size is the renderer's, never the document's (MUI-056).
+ */
+export declare function stackLightSize(traits: Record<string, unknown>, contract: ContractWidget, width: Measure): [number, number];
 /**
  * The traits of an instrument's model: the document's, which manyui-core
  * validated, then those the host writes. `label` is the document's `name`;
  * `mode` is "indicator"; `_heartbeat` is 0 and `_session` empty; the ranges
  * by role become the module's `ranges`, coloured from `colours`, when the
  * kind has that trait. A role without a colour is drawn as the library
- * draws a range.
+ * draws a range. A stack light gets a `size` that holds its rows
+ * (`stackLightSize`, with `width` measuring them).
  */
-export declare function instrumentTraits(widget: InstrumentWidget, contract: ContractWidget, colours: RangeColours): Record<string, unknown>;
+export declare function instrumentTraits(widget: InstrumentWidget, contract: ContractWidget, colours: RangeColours, width?: Measure): Record<string, unknown>;
 /** A listener of the model, as AFM modules give them. */
 export type Handler = (...args: unknown[]) => void;
 /**

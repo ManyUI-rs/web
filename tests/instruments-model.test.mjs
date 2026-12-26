@@ -6,7 +6,7 @@
 // `sh scripts/build-ts.sh` (the module is the built dist/js/instruments.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { InstrumentModel, instrumentTraits, readContract } from "../dist/js/instruments.js";
+import { InstrumentModel, instrumentTraits, readContract, stackLightSize } from "../dist/js/instruments.js";
 
 const contract = (extra = {}) => ({
   format: 1,
@@ -69,6 +69,31 @@ test("a model's traits: the document's, then the host's", () => {
   assert.equal(traits.mode, "indicator");
   assert.equal(traits._heartbeat, 0);
   assert.equal(traits._session, "");
+});
+
+test("a stack light is made wide enough for its rows, never the document", () => {
+  const stack = { kind: "stacklight", defaults: { size: [120, 200], tiers: ["red", "amber", "green"], labels: [], buzzer: false } };
+  // Each character 6 px wide: the widest row is its label in the widest
+  // state, beside the 54 px of the column, with an 8 px margin.
+  const width = (text) => [...text].length * 6;
+  const widget = {
+    type: "instrument", id: "lamp", kind: "stacklight", name: "Stack light", text: "Red on",
+    traits: { tiers: ["red", "amber"], labels: ["Stopped or aborted", "Held"], value: ["on", "off"] },
+  };
+  const row = (label) => 54 + width(`\u25d0 ${label}: BLINK`) + 8;
+  assert.deepEqual(instrumentTraits(widget, stack, colours, width).size, [row("Stopped or aborted"), 200]);
+  // Rows without a label are named by their colour; short ones keep the
+  // contract's width; the default tiers when the document gives none.
+  assert.deepEqual(stackLightSize({ tiers: ["red"] }, stack, width), [120, 200]);
+  assert.deepEqual(stackLightSize({ labels: ["", "", "A label for the green tier"] }, stack, width), [row("A label for the green tier"), 200]);
+  // The buzzer's word, in a row of its own.
+  assert.deepEqual(stackLightSize({ tiers: ["red"], buzzer: true }, stack, (text) => (text.includes("BUZZER") ? 100 : 10)), [172, 200]);
+  // Never wider than 1024 px: a longer row scrolls.
+  assert.deepEqual(stackLightSize({ tiers: ["red"], labels: ["x".repeat(1000)] }, stack, width), [1024, 200]);
+  // A document's size is replaced, as layout stays with the renderer.
+  assert.deepEqual(instrumentTraits({ ...widget, traits: { ...widget.traits, size: [10, 10] } }, stack, colours, width).size, [row("Stopped or aborted"), 200]);
+  // Another kind gets no size.
+  assert.equal("size" in instrumentTraits({ ...widget, kind: "tank", traits: { value: 1 } }, kinds.get("tank"), colours, width), false);
 });
 
 test("the model reads, and writes nothing", () => {

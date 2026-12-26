@@ -456,7 +456,7 @@ try {
     check("bundle: its observer stops", live.observers.size === observers - 1, `${observers} ${live.observers.size}`);
     // A stack light: its rows follow each revision within a frame or two,
     // in the viewport and out of it, where the library's core view leaves
-    // a change undrawn until it is seen again.
+    // a change undrawn until it is seen again; and no row is cut.
     const states = (value) => value.map((state, index) => `${{ off: "\u25cb", on: "\u25cf", blink: "\u25d0" }[state]} ${STACK_LABELS[index]}: ${state.toUpperCase()}`);
     const rows = () => $$("text.awi-stack-text", view("stacklight")).map((text) => text.textContent);
     const drawnRows = (value) => JSON.stringify(rows()) === JSON.stringify(states(value));
@@ -464,6 +464,13 @@ try {
     const execute = ["off", "off", "on", "off", "off"];
     check("bundle: a stack light", real.render(plant(4, [tank(3.4), led(false), stackLight(aborted)])));
     check("bundle: its rows drawn", await until(() => drawnRows(aborted)), JSON.stringify(rows()));
+    const cut = () => {
+      const box = view("stacklight").getBoundingClientRect();
+      return $$("text.awi-stack-text", view("stacklight")).filter((text) => text.getBoundingClientRect().right > box.right + 0.5).map((text) => text.textContent);
+    };
+    check("bundle: no row cut", rows().length === 5 && cut().length === 0, JSON.stringify(cut()));
+    const width = () => Number.parseFloat($(".awi-body", view("stacklight"))?.style.width ?? "0");
+    check("bundle: wider than the library's 120 px", width() > 120, String(width()));
     check("bundle: in the viewport, the new rows within two frames", real.render(plant(5, [tank(3.4), led(false), stackLight(execute)]))
       && await frames(2).then(() => drawnRows(execute)), JSON.stringify(rows()));
     // Out of the viewport: its IntersectionObserver has said so.

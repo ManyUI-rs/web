@@ -68,7 +68,7 @@ mount(element, {
 - The scheme reaches the drawings through the library's `--awi-*` custom properties, set on its `.awi-root` inside the component: `--awi-fg` is the text colour, `--awi-accent` the accent, `--awi-ok`, `--awi-warn` and `--awi-danger` the positive, caution and critical tones, and the alarm levels caution (`lo`, `hi`) and critical (`lolo`, `hihi`). A host may set any other `--awi-*` the same way.
 - Assistive technology reads the text equivalent, `name: text`, kept in the page and hidden visually only; the drawing is `inert` and `aria-hidden`, so its own roles and values, which the desktop's Orca test found misleading, are never read and it takes no focus and no pointer.
 - Per instrument, the text equivalent is drawn instead when its kind is not among the contract's concrete widgets (`instruments.kind`), when `render` or `initialize` throws or rejects (`instruments.render`), and, with no error, when a trait's text holds a control, which the module would draw raw.
-- It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`, with `connect-src` allowing the page's origin for the contract.
+- It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`, with `connect-src` allowing the page's origin for the contract. A module that needs more is dropped: once it is imported, a `securitypolicyviolation` whose source is the module's URL cleans up every drawing and draws every instrument as text (`instruments.policy`).
 
 Errors, given to `onError` as `{code}`, or `{code, widget}` for one instrument; each is said once, and the instruments concerned stay text:
 
@@ -81,6 +81,7 @@ Errors, given to `onError` as `{code}`, or `{code, widget}` for one instrument; 
 | `instruments.version` | `contract.json`'s `version` is not the one `manyui-core` pins |
 | `instruments.css` | the stylesheet did not load |
 | `instruments.module` | the module did not load, or exports no `render` |
+| `instruments.policy` | the page's policy refused something the module did (a `securitypolicyviolation` from the module's URL): it is dropped, every drawing cleaned up |
 | `instruments.kind` | an instrument's kind is not in the contract (with `widget`) |
 | `instruments.render` | `initialize` or `render` threw or rejected (with `widget`) |
 

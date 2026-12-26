@@ -12,11 +12,14 @@
 import { init } from "/js/engine.js";
 import { mount } from "/js/component.js";
 
-// Any violation of the page's policy, from here on, fails the run.
+// Any violation of the page's policy, from here on, fails the run, but
+// those of the stand-in module that is made to break it.
 const violations = [];
 document.addEventListener("securitypolicyviolation", (event) => {
-  violations.push(`${event.violatedDirective} ${event.blockedURI}`);
+  violations.push({ directive: event.violatedDirective, blocked: event.blockedURI, source: event.sourceFile });
 });
+const breaker = new URL("/tests/browser/instruments/violating.js", location.href).href;
+const unexpected = () => violations.filter((violation) => violation.source !== breaker);
 
 const bundle = new URLSearchParams(location.search).get("bundle") === "1";
 const results = { passed: [], failed: [], bundle, hidden: [] };
@@ -302,6 +305,28 @@ try {
   await failing("a module on another origin", { ...fake, module: "https://other.example/index.js" }, "instruments.origin");
   await failing("a stylesheet on another origin", { ...fake, css: "https://other.example/index.css" }, "instruments.origin");
 
+  // A module that needs more than the policy allows: dropped, every
+  // instrument text, its cleanups run.
+  {
+    const seen = [];
+    const broken = mount(host, { manyui, onError: (error) => seen.push(error), instruments: { ...fake, module: breaker } });
+    broken.render(plant(1, [tank(1.2), gauge(4.2), led(true)]));
+    const said = await until(() => seen.length > 0);
+    await frames();
+    const counts = globalThis.violatingAfm;
+    check("a module that breaks the policy: onError instruments.policy", said && seen[0]?.code === "instruments.policy", JSON.stringify(seen));
+    check("a module that breaks the policy: the violation is its own", violations.some((violation) => violation.source === breaker),
+      JSON.stringify(violations));
+    check("a module that breaks the policy: the text equivalent", JSON.stringify($$(".manyui-instrument").map((item) => item.textContent)) === JSON.stringify(TEXTS)
+      && !$(".manyui-instrument-view") && !$(".manyui-instrument.manyui-hidden"));
+    check("a module that breaks the policy: its cleanups run", counts?.renders > 0 && counts.renders === counts.cleanups, JSON.stringify(counts));
+    check("a module that breaks the policy: no stylesheet left", !$("link"));
+    broken.render(plant(2, [tank(1.3), led(true)]));
+    await frames();
+    check("a module that breaks the policy: reported once", seen.length === 1 && !$(".manyui-instrument-view"), JSON.stringify(seen));
+    broken.unmount();
+  }
+
   // The pinned bundle: a tank, a gauge and a LED drawn by
   // anywidget-instruments-industrial itself.
   if (bundle) {
@@ -369,12 +394,12 @@ try {
   // No violation of the policy, and the check sees one: an inline style
   // attribute, which style-src 'self' refuses.
   await sleep(100);
-  check("no securitypolicyviolation", violations.length === 0, JSON.stringify(violations));
+  check("no securitypolicyviolation", unexpected().length === 0, JSON.stringify(unexpected()));
   const probe = document.createElement("div");
   probe.setAttribute("style", "color: red");
   document.body.append(probe);
   await sleep(200);
-  check("a violation would be seen", violations.length === 1, JSON.stringify(violations));
+  check("a violation would be seen", unexpected().length === 1, JSON.stringify(unexpected()));
   probe.remove();
 } catch (error) {
   results.failed.push(`exception ${error?.stack ?? error}`);

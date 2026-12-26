@@ -349,6 +349,26 @@ export class InstrumentHost {
   /** Instruments that failed, drawn as text until they leave the document. */
   #failed = new Set<string>();
   #closed = false;
+  /** The module broke the page's policy while it loaded. */
+  #violated = false;
+  /**
+   * The page's policy refused something the module did: it needs more than
+   * the component's policy allows, so it is dropped and every instrument is
+   * drawn as text (`instruments.policy`).
+   */
+  #policy = (event: SecurityPolicyViolationEvent): void => {
+    if (event.sourceFile !== this.#options.files.module) return;
+    if (this.#state === "loading") {
+      this.#violated = true;
+      return;
+    }
+    if (this.#state !== "ready") return;
+    this.#state = "failed";
+    this.clear();
+    this.#unlisten();
+    this.#options.onError({ code: "instruments.policy" });
+    this.#options.onRedraw();
+  };
 
   constructor(options: HostOptions) {
     this.#options = options;
@@ -415,8 +435,14 @@ export class InstrumentHost {
   close(): void {
     this.#closed = true;
     this.clear();
+    this.#unlisten();
+  }
+
+  /** The stylesheet's link and the policy listener go. */
+  #unlisten(): void {
     this.#link?.remove();
     this.#link = null;
+    document.removeEventListener("securitypolicyviolation", this.#policy);
   }
 
   #drop(id: string): void {
@@ -489,14 +515,12 @@ export class InstrumentHost {
     this.#state = "loading";
     const code = await this.#fetch();
     if (this.#closed) {
-      this.#link?.remove();
-      this.#link = null;
+      this.#unlisten();
       return;
     }
     if (code !== null) {
       this.#state = "failed";
-      this.#link?.remove();
-      this.#link = null;
+      this.#unlisten();
       this.#options.onError({ code });
       return;
     }
@@ -525,12 +549,15 @@ export class InstrumentHost {
     this.#kinds = read.kinds;
     if (!(await this.#stylesheet(files.css))) return "instruments.css";
     if (this.#closed) return null;
-    // The host's URL, never one a document gave.
+    // The host's URL, never one a document gave. From here on, what the
+    // module does against the page's policy drops it.
+    document.addEventListener("securitypolicyviolation", this.#policy);
     try {
       this.#definition = await definitionOf(await import(files.module));
     } catch {
       return "instruments.module";
     }
+    if (this.#violated) return "instruments.policy";
     return this.#definition ? null : "instruments.module";
   }
 

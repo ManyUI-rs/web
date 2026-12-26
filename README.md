@@ -1,6 +1,6 @@
 # ManyUI-rs Web adapter
 
-Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Prebuilt packages are published by revision (see Packages). Pinch gestures, a canvas renderer for very large treemaps, graphical instruments and drawing areas, and a Nix build of the package are not done yet.
+Status: **first component**, created on 2026-12-12 at the owner's request. The WebAssembly engine (validation and controller), its loader and a DOM component that draws documents work and are tested in a browser. Prebuilt packages are published by revision (see Packages). Instruments are drawn by the anywidget-instruments bundle a host pins and serves (MUI-056, see Instruments). Pinch gestures, a canvas renderer for very large treemaps, graphical drawing areas, instruments in a sandboxed frame, and a Nix build of the package are not done yet.
 
 The intended adapter draws ManyUI documents graphically in a web page, as an embeddable component sized by its container. Its first use is the ClusterConsole console's treemaps (`Tiles` with an accessible `Tree` or `Table` equivalent), which would replace ClusterConsole's own drawing code once the adapter can.
 
@@ -23,8 +23,8 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
   - `init(url | Response | bytes | Module)` loads the module from where the host serves it; nothing is fetched implicitly.
   - `engine()` gives one engine per component, with `show`, `call` and `drop`.
 
-- `ts/component.ts` (`component.js`, `component.d.ts`) and `ts/manyui-web.css`: the component.
-  - `mount(element, {manyui, onIntent, onSize, onError, labels, activateOn, externalOrigins, showTitle, density})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
+- `ts/component.ts` (`component.js`, `component.d.ts`), `ts/instruments.ts` (`instruments.js`, the host of anywidget-instruments' front end, which `component.js` imports) and `ts/manyui-web.css`: the component.
+  - `mount(element, {manyui, onIntent, onSize, onError, labels, activateOn, externalOrigins, showTitle, density, instruments})` returns `render(document)`, which can be called again for each revision, `tilesSize()` and `unmount()`, which is idempotent so React StrictMode can mount twice.
   - Tiles are drawn in SVG, with tones from `--manyui-tone-*` and the selection outlined and dashed. Their equivalent is an ARIA grid or treegrid; the fallback is the drawing's description and the selection is announced. A selection whose label is not drawn whole is named below the tiles.
   - It draws every widget of `manyui-document/1`, with the text `manyui-core` gives the terminal renderers, from the host's `labels` (the separator, the tone words, the untrusted mark, as `Labels`):
     - text, muted text, warnings, fields, checks, steps, elapsed times, progress and choices;
@@ -35,13 +35,60 @@ Boundaries, from the draft requirements MUI-032 to MUI-036 in the shared [specif
     - untrusted text and untrusted columns of trees and tables, apart (dashed), labelled `(unverified)`, escaped by the engine and always set as text;
     - a secret entry as its mask only (`Passphrase (1/2): ***_`), with its spoken form for screen readers;
     - a text entry (MUI-048): its label, the host's value, and the error as a warning, given as the field's description (`aria-describedby`, `aria-invalid`). An enabled one takes edits (below); a disabled one is read only;
-    - a drawing area and an instrument as their text equivalent, `name: text`, as the TUI draws them.
+    - a drawing area as its text equivalent, `name: text`, as the TUI draws it, and an instrument too, unless the host gives the pinned anywidget-instruments bundle (`instruments`, below), which then draws it, its text equivalent kept for screen readers.
   - Text in both directions (MUI-057): each text of the document is drawn in its own `<bdi dir="auto">`, an isolate in the direction of its first strong character, so that a right-to-left name or an override never reorders a label, a separator or another text. The root carries the document's `dir` and `lang` when it sets them. Controls are shown as their escape (`<U+0007>`), never raw.
   - Keys go through the engine.
   - A text entry is edited by the host, never in the page (MUI-048). Its field (`role="textbox"`, editable so that it gets the keyboard, the input method and the clipboard) cancels every input and draws the document's value only, so nothing typed is shown before the host's next document holds it. Typed text, dead keys and AltGr included, gives `{"insert": …}`; Backspace and Delete give `"backspace"` and `"delete"`; Left, Right, Home and End give `{"caret": …}`; a press gives `{"caret": {"to": n}}`, `n` counted in scalar values of the host's value, even where the value is drawn escaped (TA-57); a paste gives one insert, each line break a space and every other control removed; the text an input method commits gives one insert when it was added at the caret, and the text it composes is drawn by the platform at the caret and never sent. A phone's keyboard that recomposes a committed word (the caret put in it, or Backspace into it) replaces what it changed: the field's text against the text drawn gives the smallest range changed, and the engine's `recompose` gives the caret to its end, one backspace a grapheme cluster and one insert, made on the revision drawn with no edit in flight, else refused, so that the word is never inserted twice. Enter is the screen's Enter (MUI-052), only on a document marked `"ok": true`: its first enabled choice; elsewhere Enter in a field does nothing (`no-ok`), so a form whose first choice is Delete or Power off never acts on Enter. A host marks OK only where its first enabled choice is the screen's answer. The field sets `inputmode="text"` and `enterkeyhint` (`go` where Enter answers, else `done`). There is no selection and no word move in this stage. Ctrl+C copies the value as drawn: pasted back, an escaped control is its escape as text (`<U+0007>`), never the control. A secret entry is never editable in the page.
   - The host's contract for text entries (MUI-048): check each `entry` event against the document it showed (`Document::check_entry_intent`), apply it to its own value (`TextEdit::apply`) and answer every edit, accepted, clipped or refused, with exactly one new revision of the same screen, its value, caret and error. Until it has answered every edit, the engine holds Enter, a choice, an activation, a focus move and a link, filter or pager (the latest only), and sends it on the first drawing of the document that answers the last edit; a request before that drawing drops it, and so does another screen. A revision sent between an edit and its answer counts as that answer. A host that changes the value itself (clears it, fills a default) gives a new `screen_id`. Without revisions nothing is held. A product console (`app.js`) holds no text entry yet: `manyui-app` refuses an `entry` event.
   - A click selects. A double click, Enter or Ctrl+wheel up activates once the selection is drawn, and so does a single click on a tile, a tree row or a table row with `activateOn: "click"` (a click with Ctrl, Shift, Alt or Meta only selects). Escape, Backspace, Alt+Left or Ctrl+wheel down goes back. Ctrl+wheel is taken only over the tiles. A click on a tree row's expander selects and toggles the row, and never activates it.
   - It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`.
+
+## Instruments
+
+An instrument (MUI-056) is drawn by [anywidget-instruments-industrial](https://github.com/AnywidgetInstruments/anywidget-instruments-industrial)'s own front end when the host gives the bundle, and as its text equivalent otherwise, or on any failure:
+
+```js
+mount(element, {
+  manyui,
+  onError,
+  instruments: {
+    module: "/vendor/manyui-web-<revision>/instruments/index.js",
+    css: "/vendor/manyui-web-<revision>/instruments/index.css",
+    contract: "/vendor/manyui-web-<revision>/instruments/contract.json",
+    isolation: "page",
+  },
+});
+```
+
+- `module`, `css` and `contract` are URLs (strings or `URL`s) the host serves on the page's own origin, from the package's `instruments/` directory, whose files the package's `MANIFEST.md` pins by size and SHA-256. A document never names a module, a stylesheet or a colour.
+- `isolation` is required. `"page"` runs the module in the page realm, which is allowed only for this display-only bundle that the host pins and serves itself: its code can do what the host's own scripts can. `"frame"`, a sandboxed frame for any other module, is reserved: it is refused (`instruments.isolation`) and instruments stay text.
+- Nothing is fetched until a document holding an instrument is drawn. Then, once per component: `contract.json` is fetched and checked (`format` 1, `version` equal to `ManyUI.instrumentContract()`, the `INSTRUMENT_CONTRACT_VERSION` of the pinned `manyui-core`, today `0.1.0.dev0`), the stylesheet is loaded with a `<link rel="stylesheet">` in the component's element (never injected `<style>`), and the module is loaded with `import()`. Until then the text equivalent is drawn, and the document is drawn again once they are loaded.
+- Each instrument is drawn by the module's `render({model, el})` (after its `initialize({model})`), in a container the component owns. Its model is an AFM model over the traits `manyui-core` validated: `get`, `on` and `off` work (`change:<trait>` and `change` fire with the model and the value); `set`, `save_changes` and `send` do nothing and never throw; `widget_manager` is undefined; `label` is the document's `name`, `mode` is `"indicator"`, `_heartbeat` is 0 and `_session` empty, so the library's stale-data detection stays off; a trait the document leaves out reads the contract's default. Ranges by role become the module's `ranges` trait, for the kinds that have one, coloured from `--manyui-range-normal`, `--manyui-range-warning` and `--manyui-range-alarm` (by default the new `--manyui-tone-accent`, `--manyui-tone-caution` and `--manyui-tone-critical`). The model holds nothing of the component, the engine or a console's `writeHeaders`.
+- A new revision changes the model's traits and fires their change events: the drawing is kept, not rendered again. When an instrument leaves the document, when a document is refused and on `unmount()`, the cleanups that `render` and `initialize` returned are called and the container is removed; `unmount()` also removes the stylesheet's link.
+- The scheme reaches the drawings through the library's `--awi-*` custom properties, set on its `.awi-root` inside the component: `--awi-fg` is the text colour, `--awi-accent` the accent, `--awi-ok`, `--awi-warn` and `--awi-danger` the positive, caution and critical tones, and the alarm levels caution (`lo`, `hi`) and critical (`lolo`, `hihi`). A host may set any other `--awi-*` the same way.
+- Assistive technology reads the text equivalent, `name: text`, kept in the page and hidden visually only; the drawing is `inert` and `aria-hidden`, so its own roles and values, which the desktop's Orca test found misleading, are never read and it takes no focus and no pointer.
+- Per instrument, the text equivalent is drawn instead when its kind is not among the contract's concrete widgets (`instruments.kind`), when `render` or `initialize` throws or rejects (`instruments.render`), and, with no error, when a trait's text holds a control, which the module would draw raw.
+- It works under `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`, with `connect-src` allowing the page's origin for the contract.
+
+Errors, given to `onError` as `{code}`, or `{code, widget}` for one instrument; each is said once, and the instruments concerned stay text:
+
+| Code | Why |
+|---|---|
+| `instruments.isolation` | `isolation: "frame"`, reserved |
+| `instruments.origin` | a URL not on the page's origin |
+| `instruments.engine` | a `.wasm` without the contract version (built before this) |
+| `instruments.contract` | `contract.json` not fetched, not JSON, not `format` 1, or without a concrete widget |
+| `instruments.version` | `contract.json`'s `version` is not the one `manyui-core` pins |
+| `instruments.css` | the stylesheet did not load |
+| `instruments.module` | the module did not load, or exports no `render` |
+| `instruments.kind` | an instrument's kind is not in the contract (with `widget`) |
+| `instruments.render` | `initialize` or `render` threw or rejected (with `widget`) |
+
+A mistake in the option's shape (not an object, a URL that is not one, `isolation` missing or unknown) throws from `mount`, as for the other options.
+
+The bundle is anywidget-instruments-industrial at `aea871f9e9fb7b33a368b49752ca15300edb28fc`, which pins the core anywidget-instruments at `516d3967f186a5bbc03f54454e44656a8288a5be`, with contract version `0.1.0.dev0`. `scripts/build-instruments.sh` builds it, in nix/shell.nix and with the network: it fetches that commit by its full hash, checks the core pin in its `package.json` and lock, runs its reproducible build (`npm ci --ignore-scripts`, `npm run build`, `npm run check:reproducible`), checks `contract.json` (format, version, every stage-1 kind), that the module has no `eval` and the stylesheet no `@import` or `url()`, and writes `index.js`, `index.css` and `contract.json` with a REUSE `.license` file each, the two libraries' `LICENSE` files and a `NOTICE` into `dist/instruments/`. `src/tests.rs` checks its `CONTRACT_VERSION` against `manyui-core`'s.
+
+Licence: the bundle is not part of ManyUI-rs and is not under its MIT licence. anywidget-instruments and anywidget-instruments-industrial are under the BSD 3-Clause License, whose notice ships with the files (`instruments/LICENSE`, `instruments/LICENSE.anywidget-instruments`, `instruments/NOTICE`); a host that serves them keeps it. Their [safety notice](https://anywidgetinstruments.github.io/anywidget-instruments-industrial/safety/) applies: the drawings are a visualization, not a protection layer.
 
 ## A product console
 
@@ -79,12 +126,13 @@ cargo test                                            # the engine, natively
 cargo build --release --target wasm32-unknown-unknown # target/wasm32-unknown-unknown/release/manyui_web.wasm
 (cd tests/demo-engine && cargo build --release --target wasm32-unknown-unknown) # the demo console engine
 sh scripts/build-ts.sh                                # ts/ to dist/js/: modules (bun), declarations (tsc), stylesheet
+sh scripts/build-instruments.sh                       # the pinned anywidget-instruments bundle into dist/instruments/ (network)
 tsc -p tsconfig.json                                  # type check only (strict; emits nothing)
-node --test tests/*.test.mjs                          # the type check, the declarations, the module, the component, its widgets and the console in headless Chromium (CDP, strict CSP)
+node --test tests/*.test.mjs                          # the type check, the declarations, the module, the component, its widgets, its instruments and the console in headless Chromium (CDP, strict CSP)
 node tests/perf.mjs                                   # timings with 4,000 and 8,000 tiles
 ```
 
-`npm test` builds the page code, then runs `node --test`. The tests run against `dist/js/`: the test server serves it at `/js/`. `tests/types.test.mjs` fails when tsc is not on PATH, since type checking is required (MUI-036); `MANYUI_SKIP_TYPECHECK=1` skips it knowingly. After a deliberate change to the API, `MANYUI_UPDATE_GOLDEN=1 node --test tests/declarations.test.mjs` rewrites `tests/golden-dts/`; review its diff.
+`npm test` builds the page code, then runs `node --test`. The tests run against `dist/js/`: the test server serves it at `/js/`, and `dist/instruments/` at `/instruments/`. `tests/instruments.test.mjs` fails when `dist/instruments/` is missing, since the pinned bundle is what hosts serve; `MANYUI_SKIP_INSTRUMENTS=1` runs it with the stand-in module of `tests/browser/instruments/` only, knowingly. `tests/types.test.mjs` fails when tsc is not on PATH, since type checking is required (MUI-036); `MANYUI_SKIP_TYPECHECK=1` skips it knowingly. After a deliberate change to the API, `MANYUI_UPDATE_GOLDEN=1 node --test tests/declarations.test.mjs` rewrites `tests/golden-dts/`; review its diff.
 
 Fetching the pinned crates over SSH needs `CARGO_NET_GIT_FETCH_WITH_CLI=true`.
 
@@ -94,8 +142,9 @@ Fetching the pinned crates over SSH needs `CARGO_NET_GIT_FETCH_WITH_CLI=true`.
 - `manyui_web-<revision>-core-<manyui-core revision>.wasm`;
 - the ES modules, their generated types and `manyui-web.css`, from `dist/js/`;
 - `LICENSE`;
-- `MANIFEST.md`, with the source revisions, the rustc, bun and tsc versions, the nixpkgs revision, the compressed sizes and a SHA-256 per file.
+- `instruments/`: the pinned anywidget-instruments-industrial bundle (`index.js`, `index.css`, `contract.json`), built by `scripts/build-instruments.sh`, under its own BSD-3-Clause licence, with its `LICENSE` files and `NOTICE` (see Instruments);
+- `MANIFEST.md`, with the source revisions (the bundle's too), the rustc, bun, tsc, node and npm versions, the nixpkgs revision, the compressed sizes and, per file, its size in bytes and its SHA-256.
 
 It refuses a bun other than 1.4.x or a tsc other than 7.0.x (`BUN_PIN`, `TSC_PIN`). Build paths are remapped, so the module names no directory or account, and the same rustc gives the same bytes on any machine. The page code is built twice and the two builds compared byte for byte; it has no source map, no timestamp and no absolute path. A host copies that directory, serves it from its own origin and checks it against the manifest; it needs no Rust toolchain. Packages are published on the `packages` branch, one directory per revision, so a host fetches one by revision from the forge and records its SHA-256, as it does for any vendored file.
 
-Licence: MIT; see [LICENSE](LICENSE). Bun (MIT, embedding JavaScriptCore, LGPL-2.1) and TypeScript (Apache-2.0) are build tools only: nothing of them is in `dist/` or in the package, whose modules have no runtime dependency, so `web` stays MIT (MUI-054).
+Licence: MIT; see [LICENSE](LICENSE). Bun (MIT, embedding JavaScriptCore, LGPL-2.1) and TypeScript (Apache-2.0) are build tools only: nothing of them is in `dist/` or in the package, whose modules have no runtime dependency, so `web` stays MIT (MUI-054). The package's `instruments/` holds a third party's files under BSD-3-Clause, which `web`'s code never imports by name: the host gives their URLs (see Instruments).

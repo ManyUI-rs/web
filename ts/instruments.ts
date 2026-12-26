@@ -21,9 +21,13 @@
 //   listeners only: nothing of the component, the engine or the host's
 //   requests.
 // - A new revision changes the model's traits and fires their change
-//   events; the drawing is kept. An instrument that leaves the document,
-//   and every one on unmount, has the cleanup that `render` (and
-//   `initialize`) returned called, and its container removed.
+//   events; the model and the container are kept. If any trait changed,
+//   the module renders again in the container, its former render cleaned
+//   up first: the library's core view leaves a change undrawn while it is
+//   out of the viewport, and a drawing must never disagree with its text.
+//   An instrument that leaves the document, and every one on unmount, has
+//   the cleanup that `render` (and `initialize`) returned called, and its
+//   container removed.
 
 import type { Refusal } from "./engine.js";
 
@@ -272,6 +276,22 @@ const thenable = (value: unknown): value is PromiseLike<unknown> =>
   value !== null &&
   typeof (value as { then?: unknown }).then === "function";
 
+/**
+ * `call`, then `next` with what it returned, or with what its promise gave;
+ * `failed` if it throws or its promise rejects.
+ */
+function step(call: () => unknown, next: (value: unknown) => void, failed: () => void): void {
+  let value: unknown;
+  try {
+    value = call();
+  } catch {
+    failed();
+    return;
+  }
+  if (thenable(value)) value.then(next, failed);
+  else next(value);
+}
+
 /** One instrument drawn by the module. */
 class View {
   readonly kind: string;
@@ -280,7 +300,12 @@ class View {
   closed = false;
   /** Given to the page: a later failure draws the text equivalent again. */
   drawn = false;
+  /** The cleanups of `initialize`. */
   #cleanups: (() => void)[] = [];
+  /** The cleanup of the current `render`. */
+  #painted: (() => void) | null = null;
+  /** Each `render` its own: a late answer of an earlier one is cleaned up. */
+  #renders = 0;
 
   constructor(kind: string, container: HTMLDivElement, model: InstrumentModel) {
     this.kind = kind;
@@ -288,17 +313,46 @@ class View {
     this.model = model;
   }
 
-  /** A cleanup `render` or `initialize` returned, if a function. */
+  /** A cleanup `initialize` returned, if a function. */
   add(cleanup: unknown): void {
     if (typeof cleanup !== "function") return;
     if (this.closed) run(cleanup as () => void);
     else this.#cleanups.push(cleanup as () => void);
   }
 
-  /** The cleanups, the view's first; then its listeners and container go. */
+  /**
+   * `render` in the container, the previous render's cleanup run and its
+   * elements removed first. `failed` if it throws or its promise rejects.
+   */
+  paint(definition: Definition, failed: () => void): void {
+    if (this.closed) return;
+    const render = ++this.#renders;
+    this.#unpaint();
+    step(
+      () => definition.render({ model: this.model, el: this.container }),
+      (cleanup) => {
+        if (typeof cleanup !== "function") return;
+        if (this.closed || render !== this.#renders) run(cleanup as () => void);
+        else this.#painted = cleanup as () => void;
+      },
+      () => {
+        if (render === this.#renders) failed();
+      },
+    );
+  }
+
+  #unpaint(): void {
+    const cleanup = this.#painted;
+    this.#painted = null;
+    if (cleanup) run(cleanup);
+    this.container.replaceChildren();
+  }
+
+  /** The cleanups, the render's first; then its listeners and container go. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.#unpaint();
     for (const cleanup of this.#cleanups.reverse()) run(cleanup);
     this.#cleanups = [];
     this.model.close();
@@ -401,7 +455,8 @@ export class InstrumentHost {
     this.#seen.add(widget.id);
     if (this.#closed) return null;
     if (this.#state === "idle") void this.#load();
-    if (this.#state !== "ready" || !this.#definition || this.#failed.has(widget.id)) return null;
+    const definition = this.#definition;
+    if (this.#state !== "ready" || !definition || this.#failed.has(widget.id)) return null;
     const existing = this.#views.get(widget.id);
     const contract = this.#kinds.get(widget.kind);
     if (!contract) {
@@ -417,11 +472,24 @@ export class InstrumentHost {
     }
     const traits = instrumentTraits(widget, contract, colours());
     if (existing && existing.kind === widget.kind) {
-      existing.model.update(traits);
+      // The model's traits, then, if any changed, a new render in the same
+      // container: anywidget-instruments' core view defers a change while
+      // its IntersectionObserver says the instrument is out of the
+      // viewport, and then draws only its frame, not its rows, needles or
+      // values, until it is seen again. A new render draws at the next
+      // animation frame, wherever the instrument is, so that a drawing
+      // never disagrees with its text.
+      if (existing.model.update(traits).length > 0) {
+        // A failure in this draw is drawn as text by it; a later one, again.
+        let late = false;
+        existing.paint(definition, () => this.#broken(widget.id, existing, late));
+        late = true;
+        if (existing.closed) return null;
+      }
       return existing.container;
     }
     this.#drop(widget.id);
-    return this.#start(widget, traits, contract, this.#definition);
+    return this.#start(widget, traits, contract, definition);
   }
 
   /**
@@ -485,43 +553,32 @@ export class InstrumentHost {
     const model = new InstrumentModel(traits, contract.defaults);
     const view = new View(widget.kind, container, model);
     this.#views.set(widget.id, view);
-    const broken = (): void => {
-      if (view.closed) return;
-      const late = view.drawn;
-      if (this.#views.get(widget.id) === view) this.#views.delete(widget.id);
-      view.close();
-      this.#fail(widget.id, "instruments.render");
-      if (late) this.#options.onRedraw();
-    };
+    const failed = (): void => this.#broken(widget.id, view, view.drawn);
     // `initialize`, then `render`, each awaited only if it returns a
     // promise; each may return a cleanup.
-    const step = (call: () => unknown, next: (cleanup: unknown) => void): void => {
-      let value: unknown;
-      try {
-        value = call();
-      } catch {
-        broken();
-        return;
-      }
-      if (thenable(value)) {
-        value.then((cleanup) => (view.closed ? view.add(cleanup) : next(cleanup)), broken);
-      } else {
-        next(value);
-      }
-    };
     step(
       () => definition.initialize?.({ model }),
       (cleanup) => {
         view.add(cleanup);
-        step(
-          () => definition.render({ model, el: container }),
-          (cleanup) => view.add(cleanup),
-        );
+        view.paint(definition, failed);
       },
+      failed,
     );
     if (view.closed) return null;
     view.drawn = true;
     return container;
+  }
+
+  /**
+   * `view`'s module failed: it is closed, and drawn as text with onError.
+   * `late`, once the page has its container: drawn again, for its text.
+   */
+  #broken(id: string, view: View, late: boolean): void {
+    if (view.closed) return;
+    if (this.#views.get(id) === view) this.#views.delete(id);
+    view.close();
+    this.#fail(id, "instruments.render");
+    if (late) this.#options.onRedraw();
   }
 
   async #load(): Promise<void> {

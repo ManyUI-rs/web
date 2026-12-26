@@ -83,12 +83,14 @@ export interface Options {
      */
     instruments?: Instruments;
     /**
-     * The colours: "light", "dark", or "auto" (the default), which follows
-     * the page's `prefers-color-scheme` and changes with it. The root's
-     * `data-scheme` says the scheme drawn, "light" or "dark", and
-     * `manyui-web.css` gives each its palette (WCAG AA).
+     * The colours. "inherit" (the default): the page's, read from custom
+     * properties on any ancestor, with the light palette as fallback, and no
+     * background of its own. "light", "dark", or "auto", which follows the
+     * page's `prefers-color-scheme` and changes with it: the component's own
+     * palette (WCAG AA) and background, the root's `data-scheme` saying the
+     * scheme drawn, "light" or "dark".
      */
-    scheme?: "light" | "dark" | "auto";
+    scheme?: "inherit" | "light" | "dark" | "auto";
 }
 /**
  * Where the host serves the pinned anywidget-instruments bundle, on the
@@ -116,7 +118,7 @@ export interface Component {
         height: number;
     };
     /** Change the scheme, as the `scheme` option; nothing once unmounted. */
-    scheme(scheme: "light" | "dark" | "auto"): void;
+    scheme(scheme: "inherit" | "light" | "dark" | "auto"): void;
     /** Remove everything; idempotent, so StrictMode can mount twice. */
     unmount(): void;
 }

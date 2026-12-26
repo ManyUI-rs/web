@@ -1,15 +1,52 @@
 /* The ManyUI `web` component. Hosts set the tones and may override any
    rule; colour is never the only cue (MUI-030). Defaults are the Tableau 10
-   palette plus two, on the component's own background.
+   palette plus two, on a white page.
 
-   The scheme (the `scheme` option): the root's `data-scheme` is "light" or
-   "dark", and every colour the component draws is a custom property set on
-   the root, light here and dark below. A host overrides one on the root,
-   never on an ancestor: on `.manyui` for light, and on
-   `.manyui[data-scheme="dark"]` for dark. In dark, text is at least 4.5:1
-   on the background and the frame fill, and marks, rings and tones at
-   least 3:1 (WCAG 2, AA); tests/scheme.test.mjs checks both palettes. */
+   The scheme (the `scheme` option). With "inherit", the default, the root
+   has no `data-scheme`, paints no background and takes the page's text
+   colour, and every colour is a custom property read from the page: a
+   host sets it on the root or on any ancestor, and the light palette's
+   value is the fallback. With "light", "dark" or "auto", the root carries
+   `data-scheme="light"` or `"dark"`, paints its own background and text,
+   and sets the whole palette on itself, light then dark below: a host then
+   overrides a colour on `.manyui[data-scheme]` (both) or
+   `.manyui[data-scheme="dark"]` (dark), never on an ancestor. In dark,
+   text is at least 4.5:1 on the background and the frame fill, and marks,
+   rings and tones at least 3:1 (WCAG 2, AA); tests/scheme.test.mjs checks
+   both palettes and that the fallbacks are the light values. */
 .manyui {
+  /* The tones the rules and the instruments' ranges are drawn in, as the
+     page or the scheme sets them, else the light palette: read only,
+     resolved here so that an ancestor's value reaches them. A host sets
+     the names without `resolved-`. */
+  --manyui-resolved-tone-category-0: var(--manyui-tone-category-0, #4e79a7);
+  --manyui-resolved-tone-category-1: var(--manyui-tone-category-1, #59a14f);
+  --manyui-resolved-tone-category-2: var(--manyui-tone-category-2, #76b7b2);
+  --manyui-resolved-tone-category-3: var(--manyui-tone-category-3, #b07aa1);
+  --manyui-resolved-tone-category-4: var(--manyui-tone-category-4, #edc948);
+  --manyui-resolved-tone-category-5: var(--manyui-tone-category-5, #9c755f);
+  --manyui-resolved-tone-category-6: var(--manyui-tone-category-6, #f28e2b);
+  --manyui-resolved-tone-category-7: var(--manyui-tone-category-7, #ff9da7);
+  --manyui-resolved-tone-category-8: var(--manyui-tone-category-8, #bab0ac);
+  --manyui-resolved-tone-category-9: var(--manyui-tone-category-9, #8cd17d);
+  --manyui-resolved-tone-category-10: var(--manyui-tone-category-10, #a0cbe8);
+  --manyui-resolved-tone-category-11: var(--manyui-tone-category-11, #d4a6c8);
+  --manyui-resolved-tone-neutral: var(--manyui-tone-neutral, #79706e);
+  --manyui-resolved-tone-warning: var(--manyui-tone-warning, #e15759);
+  --manyui-resolved-tone-positive: var(--manyui-tone-positive, #2e7d32);
+  --manyui-resolved-tone-caution: var(--manyui-tone-caution, #a15c00);
+  --manyui-resolved-tone-critical: var(--manyui-tone-critical, var(--manyui-resolved-tone-warning));
+  --manyui-resolved-tone-accent: var(--manyui-tone-accent, #4e79a7);
+  --manyui-resolved-range-normal: var(--manyui-range-normal, var(--manyui-resolved-tone-accent));
+  --manyui-resolved-range-warning: var(--manyui-range-warning, var(--manyui-resolved-tone-caution));
+  --manyui-resolved-range-alarm: var(--manyui-range-alarm, var(--manyui-resolved-tone-critical));
+  font: inherit;
+  color: inherit;
+}
+
+/* An explicit scheme: the light palette, set on the root, and the root's
+   own background and text. */
+.manyui[data-scheme] {
   color-scheme: light;
   --manyui-background: #fff;
   --manyui-text: #1c1e21;
@@ -52,7 +89,6 @@
   --manyui-link: LinkText;
   --manyui-untrusted-border: currentColor;
   --manyui-untrusted-background: rgb(0 0 0 / 0.04);
-  font: inherit;
   color: var(--manyui-text);
   background: var(--manyui-background);
 }
@@ -232,7 +268,7 @@
 }
 
 .manyui-muted { opacity: 0.75; }
-.manyui-warning strong { color: var(--manyui-tone-warning); }
+.manyui-warning strong { color: var(--manyui-resolved-tone-warning); }
 
 /* Console widgets (MUI-046). Every target is at least 44 CSS px. */
 .manyui-link,
@@ -262,16 +298,16 @@
 .manyui-link-target { overflow-wrap: anywhere; }
 
 .manyui-status {
-  --manyui-status-tone: var(--manyui-tone-neutral);
+  --manyui-status-tone: var(--manyui-resolved-tone-neutral);
   padding-inline-start: 0.5em;
   border-inline-start: 0.5em solid var(--manyui-status-tone);
 }
 
-.manyui-status-positive { --manyui-status-tone: var(--manyui-tone-positive); }
-.manyui-status-caution { --manyui-status-tone: var(--manyui-tone-caution); }
+.manyui-status-positive { --manyui-status-tone: var(--manyui-resolved-tone-positive); }
+.manyui-status-caution { --manyui-status-tone: var(--manyui-resolved-tone-caution); }
 /* Drawn like a warning. */
 .manyui-status-critical {
-  --manyui-status-tone: var(--manyui-tone-critical);
+  --manyui-status-tone: var(--manyui-resolved-tone-critical);
   font-weight: bold;
 }
 
@@ -373,14 +409,14 @@
 
 .manyui .manyui-instrument-view .awi-root {
   --awi-fg: currentColor;
-  --awi-accent: var(--manyui-tone-accent);
-  --awi-ok: var(--manyui-tone-positive);
-  --awi-warn: var(--manyui-tone-caution);
-  --awi-danger: var(--manyui-tone-critical);
-  --awi-alarm-lo: var(--manyui-tone-caution);
-  --awi-alarm-hi: var(--manyui-tone-caution);
-  --awi-alarm-lolo: var(--manyui-tone-critical);
-  --awi-alarm-hihi: var(--manyui-tone-critical);
+  --awi-accent: var(--manyui-resolved-tone-accent);
+  --awi-ok: var(--manyui-resolved-tone-positive);
+  --awi-warn: var(--manyui-resolved-tone-caution);
+  --awi-danger: var(--manyui-resolved-tone-critical);
+  --awi-alarm-lo: var(--manyui-resolved-tone-caution);
+  --awi-alarm-hi: var(--manyui-resolved-tone-caution);
+  --awi-alarm-lolo: var(--manyui-resolved-tone-critical);
+  --awi-alarm-hihi: var(--manyui-resolved-tone-critical);
 }
 
 /* Dark: the library's own light faces, plots, tracks and knobs become the
@@ -395,12 +431,12 @@
   --awi-face-stroke: #80868f;
   --awi-plot-bg: var(--manyui-background);
   --awi-grid: #3a3f46;
-  --awi-fill: var(--manyui-tone-accent);
+  --awi-fill: var(--manyui-resolved-tone-accent);
   --awi-track: #3d424a;
   --awi-knob: #4b5563;
   --awi-knob-stroke: #aab0b8;
   --awi-pointer: currentColor;
-  --awi-trace-0: var(--manyui-tone-accent);
+  --awi-trace-0: var(--manyui-resolved-tone-accent);
   --awi-trace-6: #f472b6;
   --awi-trace-7: #84cc16;
   --awi-hp-track: #3d424a;

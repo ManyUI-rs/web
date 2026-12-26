@@ -670,7 +670,10 @@ fn form_with(choices: Value, actions: Value) -> String {
         "version": "manyui-document/1", "screen_id": "form", "title": "Host", "ok": true,
         "root": {"type": "group", "id": "g", "label": "", "children": children}
     });
-    if actions.as_array().is_some_and(|actions| !actions.is_empty()) {
+    if actions
+        .as_array()
+        .is_some_and(|actions| !actions.is_empty())
+    {
         document["actions"] = actions;
     }
     document.to_string()

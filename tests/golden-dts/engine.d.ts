@@ -170,6 +170,13 @@ export declare class ManyUI {
     constructor(exports: WebAssembly.Exports);
     /** A new engine, one per component. */
     engine(): Engine;
+    /**
+     * The version of the anywidget-instruments trait contract that this
+     * module's manyui-core pins (MUI-056), such as "0.1.0.dev0": the documents
+     * it accepts were validated against it, and a host's `contract.json` must
+     * have the same `version`. Null for a module built without it.
+     */
+    instrumentContract(): string | null;
 }
 /** One component's document and controller. */
 export declare class Engine {

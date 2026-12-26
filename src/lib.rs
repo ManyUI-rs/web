@@ -656,6 +656,13 @@ fn untrusted_json(document: &Document) -> Option<Value> {
     (!widgets.is_empty()).then_some(Value::Object(widgets))
 }
 
+/// The version of the anywidget-instruments trait contract that
+/// `manyui-core` pins (MUI-056): the documents it accepts were validated
+/// against it. The page checks a host's `contract.json` against this same
+/// constant before it loads the host's AFM module (`manyui_instrument_contract`
+/// in `abi`).
+pub const INSTRUMENT_CONTRACT_VERSION: &str = manyui_core::INSTRUMENT_CONTRACT_VERSION;
+
 impl Engine {
     pub fn new() -> Self {
         Self::default()

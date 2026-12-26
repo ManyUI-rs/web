@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { init } from "../dist/js/engine.js";
+import { init, ManyUI } from "../dist/js/engine.js";
 
 const wasm = new URL(
   "../target/wasm32-unknown-unknown/release/manyui_web.wasm",
@@ -124,4 +124,18 @@ test("links, filters and pagers give checked intents; untrusted text comes escap
   assert.equal(held.held, true);
   assert.equal(held.event, null);
   engine.drop();
+});
+
+test("the module gives the instrument contract version that manyui-core pins", async () => {
+  const manyui = await init(await readFile(wasm));
+  // MUI-056: a host's contract.json must have this same version.
+  assert.equal(manyui.instrumentContract(), "0.1.0.dev0");
+  // It needs no engine, and leaves an engine's answers alone.
+  const engine = manyui.engine();
+  assert.equal(engine.show(document(1)).ok, true);
+  assert.equal(manyui.instrumentContract(), "0.1.0.dev0");
+  assert.equal(engine.call({ op: "key", widget: "map", key: "down" }).ok, true);
+  engine.drop();
+  // A module built without it gives null.
+  assert.equal(new ManyUI({}).instrumentContract(), null);
 });

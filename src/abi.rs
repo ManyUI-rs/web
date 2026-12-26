@@ -104,6 +104,18 @@ pub unsafe extern "C" fn manyui_call(handle: u32, ptr: *mut u8, len: usize) -> u
     answer(handle, take(ptr, len), Engine::call)
 }
 
+/// The version of the instrument contract that `manyui-core` pins
+/// (MUI-056), as UTF-8 at `manyui_answer`; returns its length. Needs no
+/// engine: the page reads it once, before it loads a host's instruments.
+#[no_mangle]
+pub extern "C" fn manyui_instrument_contract() -> usize {
+    ANSWER.with_borrow_mut(|answer| {
+        answer.clear();
+        answer.extend_from_slice(crate::INSTRUMENT_CONTRACT_VERSION.as_bytes());
+        answer.len()
+    })
+}
+
 /// Where the last answer starts, valid until the next call.
 #[no_mangle]
 pub extern "C" fn manyui_answer() -> *const u8 {

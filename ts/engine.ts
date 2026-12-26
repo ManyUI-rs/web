@@ -124,6 +124,8 @@ interface Exports {
   manyui_show(handle: number, ptr: number, length: number): number;
   manyui_call(handle: number, ptr: number, length: number): number;
   manyui_answer(): number;
+  /** Absent from a module built before instruments (MUI-056). */
+  manyui_instrument_contract?(): number;
 }
 
 const encoder = new TextEncoder();
@@ -166,6 +168,22 @@ export class ManyUI {
   /** A new engine, one per component. */
   engine(): Engine {
     return new Engine(this.#exports);
+  }
+
+  /**
+   * The version of the anywidget-instruments trait contract that this
+   * module's manyui-core pins (MUI-056), such as "0.1.0.dev0": the documents
+   * it accepts were validated against it, and a host's `contract.json` must
+   * have the same `version`. Null for a module built without it.
+   */
+  instrumentContract(): string | null {
+    // The module's own exports, as src/abi.rs declares them.
+    const exports = this.#exports as unknown as Exports;
+    if (typeof exports.manyui_instrument_contract !== "function") {
+      return null;
+    }
+    const length = exports.manyui_instrument_contract();
+    return decoder.decode(new Uint8Array(exports.memory.buffer, exports.manyui_answer(), length));
   }
 }
 
